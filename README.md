@@ -1,4 +1,4 @@
-# StravaCoach
+# StravaCoach App
 
 Intelligent running performance analysis and AI training platform integrated with Strava.
 
