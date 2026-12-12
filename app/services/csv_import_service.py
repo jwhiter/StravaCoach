@@ -83,7 +83,7 @@ def _prepare_rows(csv_text: str) -> tuple[list[str], list[dict[str, str | None]]
     for target, source in aliases.items():
         matches = [i for i, header in enumerate(normalized) if header == source]
         if matches:
-            indexes[target] = matches[-1] if target == "distance" else matches[0]
+            indexes[target] = matches[-1] if target in {"Distance", "Elapsed Time"} else matches[0]
     rows = []
     for values in reader:
         row = {}
@@ -116,12 +116,15 @@ def import_strava_csv(
 
             existing = (
                 db.query(Activity)
-                .filter(
-                    Activity.user_id == user_id,
-                    Activity.strava_activity_id == strava_id,
-                )
+                .filter(Activity.strava_activity_id == strava_id)
                 .first()
             )
+            if existing is not None and existing.user_id != user_id:
+                if not overwrite:
+                    skipped += 1
+                    row_transaction.commit()
+                    continue
+                raise ValueError("Activity ID belongs to another user and cannot be overwritten")
             if existing is not None and not overwrite and existing.distance_meters <= 500_000:
                 skipped += 1
                 continue
