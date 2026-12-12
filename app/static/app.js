@@ -480,8 +480,9 @@ document.getElementById("csv-import-form").onsubmit = async (e) => {
   form.append("file", fileInput.files[0]);
   const overwrite = document.getElementById("csv-overwrite").checked;
   const res = await api(`/api/v1/activities/import?overwrite=${overwrite}`, { method: "POST", body: form });
+  const errSummary = res.errors && res.errors.length ? ` | Errors: ${res.errors.slice(0, 3).join("; ")}` : "";
   document.getElementById("csv-import-result").textContent =
-    `Imported: ${res.imported_count}, Skipped: ${res.skipped_count}, Failed: ${res.failed_count}`;
+    `Imported: ${res.imported_count}, Skipped: ${res.skipped_count}, Failed: ${res.failed_count}${errSummary}`;
   showBanner("CSV import completed.");
   fileInput.value = "";
 };

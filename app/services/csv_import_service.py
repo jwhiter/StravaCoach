@@ -1,5 +1,7 @@
 import csv
 import io
+import re
+import unicodedata
 from datetime import UTC, datetime
 
 from sqlalchemy.orm import Session
@@ -11,7 +13,12 @@ from app.schemas.strava import CsvImportSummary
 def _parse_float(val: str | None) -> float | None:
     if val is None or val.strip() == "":
         return None
-    return float(val.replace(",", "").strip())
+    text = val.strip()
+    if "," in text and "." not in text:
+        text = text.replace(",", ".")
+    else:
+        text = text.replace(",", "")
+    return float(text)
 
 
 def _parse_int(val: str | None) -> int | None:
@@ -28,7 +35,62 @@ def _parse_strava_date(val: str | None) -> datetime:
             return datetime.strptime(text, fmt).replace(tzinfo=UTC)
         except ValueError:
             continue
+    spanish_months = {
+        "ene": "Jan", "feb": "Feb", "mar": "Mar", "abr": "Apr",
+        "may": "May", "jun": "Jun", "jul": "Jul", "ago": "Aug",
+        "sep": "Sep", "sept": "Sep", "oct": "Oct", "nov": "Nov", "dic": "Dec",
+    }
+    normalized = text.lower()
+    for spanish, english in spanish_months.items():
+        normalized = re.sub(rf"\b{spanish}\b", english, normalized)
+    try:
+        return datetime.strptime(normalized, "%d %b %Y, %H:%M:%S").replace(tzinfo=UTC)
+    except ValueError:
+        pass
     return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def _normalized_header(value: str) -> str:
+    return "".join(
+        char for char in unicodedata.normalize("NFKD", value.casefold())
+        if not unicodedata.combining(char)
+    ).strip()
+
+
+def _prepare_rows(csv_text: str) -> tuple[list[str], list[dict[str, str | None]]]:
+    """Read rows while preserving duplicate headers in localized Strava exports."""
+    reader = csv.reader(io.StringIO(csv_text))
+    headers = next(reader, [])
+    normalized = [_normalized_header(header) for header in headers]
+    is_spanish = "id de actividad" in normalized
+    if not is_spanish:
+        rows = [dict(zip(headers, values)) for values in reader]
+        return headers, rows
+
+    aliases = {
+        "Activity ID": "id de actividad",
+        "Activity Date": "fecha de la actividad",
+        "Activity Name": "nombre de la actividad",
+        "Activity Type": "tipo de actividad",
+        "Moving Time": "tiempo en movimiento",
+        "Distance": "distancia",
+        "Elevation Gain": "desnivel positivo",
+        "Average Speed": "velocidad promedio",
+        "Average Heart Rate": "frecuencia cardiaca promedio",
+        "Max Heart Rate": "frecuencia cardiaca maxima",
+    }
+    indexes: dict[str, int] = {}
+    for target, source in aliases.items():
+        matches = [i for i, header in enumerate(normalized) if header == source]
+        if matches:
+            indexes[target] = matches[-1] if target == "distance" else matches[0]
+    rows = []
+    for values in reader:
+        row = {}
+        for target, index in indexes.items():
+            row[target] = values[index] if index < len(values) else None
+        rows.append(row)
+    return list(indexes), rows
 
 
 def import_strava_csv(
@@ -38,13 +100,14 @@ def import_strava_csv(
     overwrite: bool = False,
 ) -> CsvImportSummary:
     """Import activities from a Strava activities.csv export."""
-    reader = csv.DictReader(io.StringIO(csv_text))
+    _, rows = _prepare_rows(csv_text)
     imported = 0
     skipped = 0
     failed = 0
     errors: list[str] = []
 
-    for idx, row in enumerate(reader, start=2):
+    for idx, row in enumerate(rows, start=2):
+        row_transaction = db.begin_nested()
         try:
             raw_id = row.get("Activity ID")
             if not raw_id or not raw_id.strip():
@@ -53,7 +116,10 @@ def import_strava_csv(
 
             existing = (
                 db.query(Activity)
-                .filter(Activity.strava_activity_id == strava_id)
+                .filter(
+                    Activity.user_id == user_id,
+                    Activity.strava_activity_id == strava_id,
+                )
                 .first()
             )
             if existing is not None and not overwrite and existing.distance_meters <= 500_000:
@@ -96,11 +162,17 @@ def import_strava_csv(
                     setattr(existing, k, v)
             else:
                 db.add(Activity(user_id=user_id, strava_activity_id=strava_id, **fields))
+            # Flush inside the row handler so database constraints are attributed
+            # to this record and a failed INSERT does not poison later rows.
+            db.flush()
+            row_transaction.commit()
             imported += 1
         except Exception as exc:
+            if row_transaction.is_active:
+                row_transaction.rollback()
             failed += 1
             if len(errors) < 10:
-                errors.append(f"Row {idx}: {exc}")
+                errors.append(f"Row {idx} (Activity ID {row.get('Activity ID')!r}): {type(exc).__name__}: {exc}")
 
     db.commit()
     return CsvImportSummary(
