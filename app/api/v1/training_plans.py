@@ -58,13 +58,21 @@ def create_training_plan(
     except (ValueError, PlanValidationError) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
 
-    db.add(plan)
-    db.flush()
-    for week in plan.weeks:
-        for workout in week.workouts:
-            workout.plan_id = plan.id
-    db.commit()
-    db.refresh(plan)
+    weeks = list(plan.weeks)
+    plan.weeks = []
+    try:
+        db.add(plan)
+        db.flush()  # Persist TrainingPlan first to obtain its generated plan.id
+        for week in weeks:
+            week.plan_id = plan.id
+            for workout in week.workouts:
+                workout.plan_id = plan.id
+        plan.weeks = weeks
+        db.commit()
+        db.refresh(plan)
+    except Exception:
+        db.rollback()
+        raise
     return plan
 
 
