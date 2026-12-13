@@ -64,12 +64,21 @@ class HeartRateSummary(BaseModel):
 
 
 class RacePrediction(BaseModel):
-    """Estimated race performance for a standard distance."""
+    """Estimated current race performance and best historical activity equivalent."""
 
     race_type: str
     distance_km: float
     predicted_time_seconds: int | None = None
     predicted_pace_sec_per_km: float | None = None
+    historical_best_time_seconds: int | None = None
+    historical_best_pace_sec_per_km: float | None = None
+    historical_activity_date: date | None = None
+    historical_activity_name: str | None = None
+    historical_reference_distance_km: float | None = None
+    endurance_adjustment_pct: float = 0.0
+    historical_endurance_adjustment_pct: float = 0.0
+    longest_recent_run_km: float | None = None
+    longest_historical_run_km: float | None = None
     confidence: ConfidenceLevel
     basis: str
 

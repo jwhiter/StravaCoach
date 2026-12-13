@@ -24,6 +24,19 @@ from app.services.plan_validator import PlanValidationError
 router = APIRouter(prefix="/api/v1/training-plans", tags=["training-plans"])
 
 
+def _delete_plan_rows(db: Session, plans: list[TrainingPlan]) -> None:
+    """Delete plans and dependent audit/match rows without crossing owners."""
+    plan_ids = [plan.id for plan in plans]
+    if not plan_ids:
+        return
+    workout_ids = [workout.id for plan in plans for week in plan.weeks for workout in week.workouts]
+    db.query(PlanAdaptation).filter(PlanAdaptation.plan_id.in_(plan_ids)).delete(synchronize_session=False)
+    if workout_ids:
+        db.query(WorkoutMatch).filter(WorkoutMatch.workout_id.in_(workout_ids)).delete(synchronize_session=False)
+    for plan in plans:
+        db.delete(plan)
+
+
 @router.post("/generate", response_model=TrainingPlanResponse, status_code=status.HTTP_201_CREATED)
 def create_training_plan(
     payload: TrainingPlanGenerateRequest,
@@ -46,6 +59,12 @@ def create_training_plan(
         .order_by(TrainingPlan.version.desc())
         .first()
     )
+    existing_plans = (
+        db.query(TrainingPlan)
+        .filter(TrainingPlan.user_id == current_user.id, TrainingPlan.race_id == race.id)
+        .all()
+    )
+    obsolete_plans = [p for p in existing_plans if latest is not None and p.id != latest.id]
     next_version = (latest.version + 1) if latest else 1
 
     try:
@@ -65,6 +84,7 @@ def create_training_plan(
     try:
         if latest is not None:
             response.status_code = status.HTTP_200_OK
+            _delete_plan_rows(db, obsolete_plans)
             workout_ids = [workout.id for week in latest.weeks for workout in week.workouts]
             if workout_ids:
                 db.query(WorkoutMatch).filter(WorkoutMatch.workout_id.in_(workout_ids)).delete(
@@ -167,13 +187,12 @@ def delete_training_plan(
     if plan is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Training plan not found")
 
-    db.query(PlanAdaptation).filter(PlanAdaptation.plan_id == plan.id).delete(synchronize_session=False)
-    workout_ids = [workout.id for week in plan.weeks for workout in week.workouts]
-    if workout_ids:
-        db.query(WorkoutMatch).filter(WorkoutMatch.workout_id.in_(workout_ids)).delete(
-            synchronize_session=False
-        )
-    db.delete(plan)
+    plans_for_race = (
+        db.query(TrainingPlan)
+        .filter(TrainingPlan.user_id == current_user.id, TrainingPlan.race_id == plan.race_id)
+        .all()
+    )
+    _delete_plan_rows(db, plans_for_race)
     db.commit()
 
 

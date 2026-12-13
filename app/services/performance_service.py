@@ -51,6 +51,93 @@ def _riegel_predict(ref_time_sec: float, ref_dist_km: float, target_dist_km: flo
     return int(round(ref_time_sec * ((target_dist_km / ref_dist_km) ** 1.06)))
 
 
+def _endurance_adjusted_prediction(
+    activity: Activity,
+    target_km: float,
+    longest_supported_run_km: float,
+) -> tuple[int, float]:
+    """Project a race equivalent and temper long extrapolations with logged endurance."""
+    reference_km = activity.distance_meters / 1000.0
+    base_seconds = _riegel_predict(activity.moving_time_seconds, reference_km, target_km)
+    if target_km <= reference_km:
+        return base_seconds, 0.0
+
+    # A shorter effort can predict a longer race, but confidence should account
+    # for how far the runner has actually built their long run. The adjustment
+    # is capped at 10% and fades as recent long runs approach the target distance.
+    extrapolation_gap = (target_km - reference_km) / target_km
+    endurance_gap = max(0.0, 1.0 - min(longest_supported_run_km, target_km) / target_km)
+    adjustment_pct = min(10.0, 12.0 * extrapolation_gap * endurance_gap)
+    return int(round(base_seconds * (1.0 + adjustment_pct / 100.0))), round(adjustment_pct, 1)
+
+
+def _race_predictions(
+    recent_runs: list[Activity],
+    historical_runs: list[Activity],
+) -> list[RacePrediction]:
+    minimum_reference_km = {
+        "1_mile": 3.0, "3k": 3.0, "5k": 3.0, "10k": 3.0,
+        "15k": 5.0, "half_marathon": 5.0, "30k": 10.0, "marathon": 10.0,
+    }
+    predictions: list[RacePrediction] = []
+    longest_recent_km = max((r.distance_meters / 1000 for r in recent_runs), default=0.0)
+    longest_historical_km = max((r.distance_meters / 1000 for r in historical_runs), default=0.0)
+    for race_type, target_km in RACE_DISTANCES_KM.items():
+        min_ref_km = minimum_reference_km[race_type]
+        recent_candidates = [r for r in recent_runs if r.distance_meters >= min_ref_km * 1000]
+        history_candidates = [r for r in historical_runs if r.distance_meters >= min_ref_km * 1000]
+        recent_results = [
+            (activity, *_endurance_adjusted_prediction(activity, target_km, longest_recent_km))
+            for activity in recent_candidates
+        ]
+        historical_results = [
+            (activity, *_endurance_adjusted_prediction(activity, target_km, longest_historical_km))
+            for activity in history_candidates
+        ]
+        recent_ref, estimated_time, recent_adjustment = (
+            min(recent_results, key=lambda result: result[1]) if recent_results else (None, None, 0.0)
+        )
+        historical_ref, historical_time, historical_adjustment = (
+            min(historical_results, key=lambda result: result[1])
+            if historical_results else (None, None, 0.0)
+        )
+        if recent_ref:
+            support_ratio = longest_recent_km / target_km
+            confidence: ConfidenceLevel = "high" if len(recent_candidates) >= 8 and support_ratio >= 0.75 else (
+                "medium" if support_ratio >= 0.5 or recent_ref.distance_meters / 1000 >= target_km * 0.75
+                else "low"
+            )
+            basis = (
+                f"Current estimate from {recent_ref.distance_meters / 1000:.1f} km activity "
+                f"on {recent_ref.start_date.date().isoformat()} (Riegel equivalent, "
+                f"{recent_adjustment:.1f}% endurance adjustment; longest recent run {longest_recent_km:.1f} km)."
+            )
+        else:
+            confidence = "insufficient_data"
+            basis = f"No recent valid run of at least {min_ref_km:.0f} km."
+
+        predictions.append(
+            RacePrediction(
+                race_type=race_type,
+                distance_km=target_km,
+                predicted_time_seconds=estimated_time,
+                predicted_pace_sec_per_km=round(estimated_time / target_km, 1) if estimated_time else None,
+                historical_best_time_seconds=historical_time,
+                historical_best_pace_sec_per_km=round(historical_time / target_km, 1) if historical_time else None,
+                historical_activity_date=historical_ref.start_date.date() if historical_ref else None,
+                historical_activity_name=historical_ref.name if historical_ref else None,
+                historical_reference_distance_km=round(historical_ref.distance_meters / 1000, 2) if historical_ref else None,
+                endurance_adjustment_pct=recent_adjustment,
+                historical_endurance_adjustment_pct=historical_adjustment,
+                longest_recent_run_km=round(longest_recent_km, 2) if recent_runs else None,
+                longest_historical_run_km=round(longest_historical_km, 2) if historical_runs else None,
+                confidence=confidence,
+                basis=basis,
+            )
+        )
+    return predictions
+
+
 def analyze_performance(
     activities: list[Activity],
     window_days: int = 90,
@@ -61,6 +148,7 @@ def analyze_performance(
     cutoff = ref_today - timedelta(days=window_days)
 
     in_window = [a for a in activities if a.start_date.date() >= cutoff]
+    historical_runs = [a for a in activities if _is_valid_run(a)]
     valid_runs = sorted(
         [a for a in in_window if _is_valid_run(a)],
         key=lambda a: a.start_date,
@@ -95,15 +183,7 @@ def analyze_performance(
                 method="Requires at least 5 valid runs",
                 data_points=0,
             ),
-            race_predictions=[
-                RacePrediction(
-                    race_type=rt,
-                    distance_km=dist,
-                    confidence="insufficient_data",
-                    basis="No valid runs >= 3 km in window",
-                )
-                for rt, dist in RACE_DISTANCES_KM.items()
-            ],
+            race_predictions=_race_predictions([], historical_runs),
         )
 
     # Weekly & monthly aggregation
@@ -222,40 +302,6 @@ def analyze_performance(
             data_points=len(valid_runs),
         )
 
-    # Race predictions via Riegel's formula with distance-suitability guards
-    ref_candidates = [r for r in valid_runs if r.distance_meters >= 3000]
-    predictions: list[RacePrediction] = []
-    min_ref_km_for_target = {
-        "1_mile": 3.0, "3k": 3.0, "5k": 3.0, "10k": 3.0,
-        "15k": 5.0, "half_marathon": 5.0, "30k": 10.0, "marathon": 10.0,
-    }
-    for rt, dist_km in RACE_DISTANCES_KM.items():
-        suitable = [r for r in ref_candidates if r.distance_meters >= min_ref_km_for_target[rt] * 1000.0]
-        if not suitable:
-            predictions.append(
-                RacePrediction(
-                    race_type=rt,
-                    distance_km=dist_km,
-                    confidence="insufficient_data",
-                    basis=f"Requires at least one valid run >= {min_ref_km_for_target[rt]:.0f} km",
-                )
-            )
-            continue
-        best_ref = min(suitable, key=_pace_sec_per_km)
-        ref_km = best_ref.distance_meters / 1000.0
-        pred_sec = _riegel_predict(best_ref.moving_time_seconds, ref_km, dist_km)
-        pred_conf: ConfidenceLevel = "high" if len(suitable) >= 8 and ref_km >= dist_km * 0.5 else "medium"
-        predictions.append(
-            RacePrediction(
-                race_type=rt,
-                distance_km=dist_km,
-                predicted_time_seconds=pred_sec,
-                predicted_pace_sec_per_km=round(pred_sec / dist_km, 1),
-                confidence=pred_conf,
-                basis=f"Estimate (Riegel) from {ref_km:.1f} km run in {best_ref.moving_time_seconds}s",
-            )
-        )
-
     return PerformanceAnalysisResponse(
         window_days=window_days,
         total_runs=len(valid_runs),
@@ -277,7 +323,7 @@ def analyze_performance(
         total_elevation_gain_m=total_elev,
         elevation_per_km_m=elev_per_km,
         threshold_pace=threshold,
-        race_predictions=predictions,
+        race_predictions=_race_predictions(valid_runs, historical_runs),
     )
 
 

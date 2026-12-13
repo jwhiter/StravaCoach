@@ -49,6 +49,10 @@ function formatEffortName(type) {
   })[type] || type;
 }
 
+function raceDistanceMeters(type) {
+  return ({ "5k": 5000, "10k": 10000, half_marathon: 21097.5, marathon: 42195 })[type] || 10000;
+}
+
 function formatPaceRange(minSeconds, maxSeconds) {
   if (minSeconds == null || maxSeconds == null) return "Pace guided by effort";
   const pace = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}/km`;
@@ -258,7 +262,19 @@ async function loadPerformance() {
   document.getElementById("performance-predictions").innerHTML = `
     <div class="list">
       <div class="list-item"><strong>Threshold Pace:</strong> ${formatPace(p.threshold_pace.value)} <span class="muted small">(${p.threshold_pace.confidence})</span></div>
-      ${p.race_predictions.map((r) => `<div class="list-item"><strong>${formatEffortName(r.race_type)}</strong>: ${r.predicted_time_seconds ? `${formatDuration(r.predicted_time_seconds)} (${formatPace(r.predicted_pace_sec_per_km)})` : "Insufficient data"} <span class="muted small">[${r.confidence}]</span><div class="muted small">${escapeHtml(r.basis)}</div></div>`).join("")}
+      ${p.race_predictions.map((r) => {
+        const estimated = r.predicted_time_seconds;
+        const historical = r.historical_best_time_seconds;
+        const scaleMax = Math.max(estimated || 0, historical || 0, 1);
+        return `<div class="effort-comparison">
+          <div class="effort-heading"><strong>${formatEffortName(r.race_type)}</strong><span class="muted small">${r.confidence} confidence</span></div>
+          <div class="effort-columns">
+            <div class="effort-result estimated"><span class="muted small">Recent estimate</span><strong>${estimated ? formatDuration(estimated) : "Not enough recent data"}</strong><span>${formatPace(r.predicted_pace_sec_per_km)}</span>${estimated ? `<small>+${r.endurance_adjustment_pct}% endurance adjustment · longest recent run ${r.longest_recent_run_km} km</small>` : ""}<div class="effort-bar"><i style="width:${estimated ? Math.max(8, estimated / scaleMax * 100) : 0}%"></i></div></div>
+            <div class="effort-result historical"><span class="muted small">Best historical equivalent</span><strong>${historical ? formatDuration(historical) : "No comparable run"}</strong><span>${formatPace(r.historical_best_pace_sec_per_km)}</span>${historical ? `<small>${escapeHtml(r.historical_activity_name || "Recorded activity")} · ${escapeHtml(r.historical_activity_date)} · ${r.historical_reference_distance_km} km source · +${r.historical_endurance_adjustment_pct}% adjustment · longest historical run ${r.longest_historical_run_km} km</small><div class="effort-bar"><i style="width:${Math.max(8, historical / scaleMax * 100)}%"></i></div>` : ""}</div>
+          </div>
+          <small class="muted">The historical value is projected from the full activity’s average pace, not a timed segment PR. ${escapeHtml(r.basis)}</small>
+        </div>`;
+      }).join("")}
     </div>
   `;
 }
@@ -345,17 +361,21 @@ window.markWorkoutDone = async (id, status) => {
 async function loadRaces() {
   const [races, plans] = await Promise.all([api("/api/v1/races"), api("/api/v1/training-plans")]);
   document.getElementById("races-list").innerHTML = races.length
-    ? races.map((r) => `
+    ? races.map((r) => {
+      const plan = plans.find((p) => p.race_id === r.id);
+      return `
       <div class="list-item">
-        <strong>${escapeHtml(r.name)}</strong> (${r.race_type} · ${r.race_date} · Priority ${r.priority})<br/>
+        <strong>${escapeHtml(r.name)}</strong> (${formatEffortName(r.race_type)} · ${(r.distance_meters / 1000).toFixed(r.distance_meters % 1000 ? 1 : 0)} km · ${r.race_date} · Priority ${r.priority})<br/>
         ${r.target_time_seconds ? `<span class="muted small">Goal ${formatDuration(r.target_time_seconds)} · ${formatPace(r.target_time_seconds / (r.distance_meters / 1000))}</span><br/>` : ""}
         <span class="muted small">${escapeHtml(r.preparation_assessment)}</span>
         <div class="row mt">
-          <button class="btn primary small" onclick="generatePlan(${r.id})">${plans.some((p) => p.race_id === r.id) ? "Update Plan" : "Generate Plan"}</button>
+          <button class="btn primary small" onclick="generatePlan(${r.id})">${plan ? "Update Plan" : "Generate Plan"}</button>
+          ${plan ? `<button class="btn danger small" onclick="deletePlanById(${plan.id})">Remove Plan</button>` : ""}
           <button class="btn secondary small" onclick="deleteRace(${r.id})">Delete</button>
         </div>
       </div>
-    `).join("")
+    `;
+    }).join("")
     : `<p class="muted">No target races yet.</p>`;
 }
 
@@ -366,14 +386,22 @@ window.generatePlan = async (raceId) => {
   await loadRaces();
 };
 
+window.deletePlanById = async (planId) => {
+  if (!planId || !window.confirm("Remove this race plan and all its generated versions and scheduled workouts?")) return;
+  try {
+    await api(`/api/v1/training-plans/${planId}`, { method: "DELETE" });
+    state.calendarOffset = 0;
+    showBanner("Training plan removed.");
+    await loadCalendar();
+    await loadRaces();
+  } catch (err) {
+    showBanner(`Could not remove plan: ${err.message}`);
+  }
+};
+
 window.deletePlan = async () => {
   const planId = document.getElementById("calendar-plan-select").value;
-  if (!planId || !window.confirm("Remove this training plan and its scheduled workouts?")) return;
-  await api(`/api/v1/training-plans/${planId}`, { method: "DELETE" });
-  state.calendarOffset = 0;
-  showBanner("Training plan removed.");
-  await loadCalendar();
-  await loadRaces();
+  return window.deletePlanById(planId);
 };
 
 window.deleteRace = async (raceId) => {
@@ -475,16 +503,24 @@ document.getElementById("btn-delete-plan").onclick = window.deletePlan;
 
 document.getElementById("race-form").onsubmit = async (e) => {
   e.preventDefault();
+  const raceType = document.getElementById("race-type").value;
+  const distanceMeters = raceDistanceMeters(raceType);
+  const pace = Number(document.getElementById("race-target-pace").value) || null;
+  const timeMinutes = Number(document.getElementById("race-target-time-minutes").value) || null;
+  if (pace && timeMinutes) {
+    showBanner("Enter either target pace or target finish time, not both.");
+    return;
+  }
   await api("/api/v1/races", {
     method: "POST",
     body: {
       name: document.getElementById("race-name").value,
-      race_type: document.getElementById("race-type").value,
-      distance_meters: Number(document.getElementById("race-distance").value),
+      race_type: raceType,
+      distance_meters: distanceMeters,
       race_date: document.getElementById("race-date").value,
-      target_time_seconds: document.getElementById("race-target-pace").value
-        ? Math.round(Number(document.getElementById("race-target-pace").value) * 60 * (Number(document.getElementById("race-distance").value) / 1000))
-        : null,
+      target_time_seconds: pace
+        ? Math.round(pace * 60 * (distanceMeters / 1000))
+        : timeMinutes ? Math.round(timeMinutes * 60) : null,
       priority: document.getElementById("race-priority").value,
     },
   });
@@ -494,9 +530,8 @@ document.getElementById("race-form").onsubmit = async (e) => {
 };
 
 document.getElementById("race-type").onchange = (e) => {
-  const standardDistances = { "5k": 5000, "10k": 10000, half_marathon: 21097.5, marathon: 42195 };
-  const distanceInput = document.getElementById("race-distance");
-  if (standardDistances[e.target.value]) distanceInput.value = standardDistances[e.target.value];
+  const distanceKm = raceDistanceMeters(e.target.value) / 1000;
+  document.getElementById("race-distance-summary").textContent = `Distance inferred from race type: ${distanceKm === 21.0975 ? "21.1" : distanceKm} km.`;
 };
 
 document.getElementById("coach-form").onsubmit = async (e) => {

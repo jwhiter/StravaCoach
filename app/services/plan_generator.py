@@ -95,7 +95,7 @@ def generate_training_plan(
         base_km = min(base_km, max(12.0, profile.weekly_availability_hours * 10.0))
 
     rest_days = {d.strip().lower() for d in (profile.preferred_rest_days or [])} if profile else set()
-    threshold = perf.threshold_pace.value
+    threshold = perf.threshold_pace.value or perf.pace_summary.median_pace_sec_per_km
     goal_pace: float | None = None
     if race.target_time_seconds and race.distance_meters > 0:
         requested_pace = race.target_time_seconds / (race.distance_meters / 1000.0)
