@@ -85,20 +85,21 @@ def _race_predictions(
 
     def reference_candidates(runs: list[Activity], min_ref_km: float, target_km: float) -> list[Activity]:
         eligible = [r for r in runs if r.distance_meters >= min_ref_km * 1000]
-        # Prefer an effort at least 40% of the target distance when one exists.
-        # For a marathon this naturally uses a half-marathon-scale result over a
-        # very short race equivalent; shorter efforts remain the fallback.
-        distance_supported = [r for r in eligible if r.distance_meters / 1000 >= target_km * 0.4]
+        # Compare like with like: use a recorded distance at least half the target
+        # whenever available, and only extrapolate from shorter runs as fallback.
+        distance_supported = [r for r in eligible if r.distance_meters / 1000 >= target_km * 0.5]
         return distance_supported or eligible
+
+    def comparable_time(activity: Activity, target_km: float) -> int:
+        return _riegel_predict(activity.moving_time_seconds, activity.distance_meters / 1000, target_km)
 
     for race_type, target_km in RACE_DISTANCES_KM.items():
         min_ref_km = minimum_reference_km[race_type]
         recent_candidates = reference_candidates(recent_runs, min_ref_km, target_km)
         history_candidates = reference_candidates(historical_runs, min_ref_km, target_km)
-        recent_results = [
-            (activity, *_endurance_adjusted_prediction(activity, target_km, longest_recent_km))
-            for activity in recent_candidates
-        ]
+        # Current goal estimate is based on recent comparable runs, with a
+        # conservative endurance penalty only when projecting beyond the run.
+        recent_results = [(activity, *_endurance_adjusted_prediction(activity, target_km, longest_recent_km)) for activity in recent_candidates]
         historical_results = [
             (activity, *_endurance_adjusted_prediction(activity, target_km, longest_historical_km))
             for activity in history_candidates
@@ -106,10 +107,12 @@ def _race_predictions(
         recent_ref, estimated_time, recent_adjustment = (
             min(recent_results, key=lambda result: result[1]) if recent_results else (None, None, 0.0)
         )
-        historical_ref, historical_time, historical_adjustment = (
-            min(historical_results, key=lambda result: result[1])
-            if historical_results else (None, None, 0.0)
-        )
+        historical_ref, historical_time, historical_adjustment = min(historical_results, key=lambda result: result[1]) if historical_results else (None, None, 0.0)
+        # The recorded best is explicitly the fastest comparable single
+        # activity (without endurance adjustment); it is not the goal estimate.
+        recorded_candidates = reference_candidates(historical_runs, min_ref_km, target_km)
+        recorded_ref = min(recorded_candidates, key=lambda activity: comparable_time(activity, target_km)) if recorded_candidates else None
+        recorded_time = comparable_time(recorded_ref, target_km) if recorded_ref else None
         if recent_ref:
             support_ratio = longest_recent_km / target_km
             confidence: ConfidenceLevel = "high" if len(recent_candidates) >= 8 and support_ratio >= 0.75 else (
@@ -136,6 +139,11 @@ def _race_predictions(
                 historical_activity_date=historical_ref.start_date.date() if historical_ref else None,
                 historical_activity_name=historical_ref.name if historical_ref else None,
                 historical_reference_distance_km=round(historical_ref.distance_meters / 1000, 2) if historical_ref else None,
+                best_recorded_time_seconds=recorded_time,
+                best_recorded_pace_sec_per_km=round(recorded_time / target_km, 1) if recorded_time else None,
+                best_recorded_activity_date=recorded_ref.start_date.date() if recorded_ref else None,
+                best_recorded_activity_name=recorded_ref.name if recorded_ref else None,
+                best_recorded_distance_km=round(recorded_ref.distance_meters / 1000, 2) if recorded_ref else None,
                 endurance_adjustment_pct=recent_adjustment,
                 historical_endurance_adjustment_pct=historical_adjustment,
                 longest_recent_run_km=round(longest_recent_km, 2) if recent_runs else None,

@@ -264,15 +264,15 @@ async function loadPerformance() {
       <div class="list-item"><strong>Threshold Pace:</strong> ${formatPace(p.threshold_pace.value)} <span class="muted small">(${p.threshold_pace.confidence})</span></div>
       ${p.race_predictions.map((r) => {
         const estimated = r.predicted_time_seconds;
-        const historical = r.historical_best_time_seconds;
-        const scaleMax = Math.max(estimated || 0, historical || 0, 1);
+        const recorded = r.best_recorded_time_seconds;
+        const scaleMax = Math.max(estimated || 0, recorded || 0, 1);
         return `<div class="effort-comparison">
           <div class="effort-heading"><strong>${formatEffortName(r.race_type)}</strong><span class="muted small">${r.confidence} confidence</span></div>
           <div class="effort-columns">
-            <div class="effort-result estimated"><span class="muted small">Recent estimate</span><strong>${estimated ? formatDuration(estimated) : "Not enough recent data"}</strong><span>${formatPace(r.predicted_pace_sec_per_km)}</span>${estimated ? `<small>+${r.endurance_adjustment_pct}% endurance adjustment · longest recent run ${r.longest_recent_run_km} km</small>` : ""}<div class="effort-bar"><i style="width:${estimated ? Math.max(8, estimated / scaleMax * 100) : 0}%"></i></div></div>
-            <div class="effort-result historical"><span class="muted small">Best historical equivalent</span><strong>${historical ? formatDuration(historical) : "No comparable run"}</strong><span>${formatPace(r.historical_best_pace_sec_per_km)}</span>${historical ? `<small>${escapeHtml(r.historical_activity_name || "Recorded activity")} · ${escapeHtml(r.historical_activity_date)} · ${r.historical_reference_distance_km} km source · +${r.historical_endurance_adjustment_pct}% adjustment · longest historical run ${r.longest_historical_run_km} km</small><div class="effort-bar"><i style="width:${Math.max(8, historical / scaleMax * 100)}%"></i></div>` : ""}</div>
+            <div class="effort-result estimated"><span class="muted small">Estimated time to achieve</span><strong>${estimated ? formatDuration(estimated) : "Not enough recent data"}</strong><span>${formatPace(r.predicted_pace_sec_per_km)}</span>${estimated ? `<small>+${r.endurance_adjustment_pct}% endurance adjustment · longest recent run ${r.longest_recent_run_km} km</small>` : ""}<div class="effort-bar"><i style="width:${estimated ? Math.max(8, estimated / scaleMax * 100) : 0}%"></i></div></div>
+            <div class="effort-result historical"><span class="muted small">Best comparable result (equivalent)</span><strong>${recorded ? formatDuration(recorded) : "No comparable run"}</strong><span>${formatPace(r.best_recorded_pace_sec_per_km)}</span>${recorded ? `<small>${escapeHtml(r.best_recorded_activity_name || "Recorded activity")} · ${escapeHtml(r.best_recorded_activity_date)} · actual ${r.best_recorded_distance_km} km; distance-equivalent projection</small><div class="effort-bar"><i style="width:${Math.max(8, recorded / scaleMax * 100)}%"></i></div>` : ""}</div>
           </div>
-          <small class="muted">The historical value is projected from the full activity’s average pace, not a timed segment PR. ${escapeHtml(r.basis)}</small>
+          <small class="muted">The estimate is a goal projection; the comparison is based on your fastest comparable recorded activity. Equivalent times are estimates, not official timed race results. ${escapeHtml(r.basis)}</small>
         </div>`;
       }).join("")}
     </div>
@@ -354,8 +354,17 @@ async function loadCalendar(preferredPlanId = null) {
     const firstDay = new Date(start.getFullYear(), start.getMonth(), 1);
     const daysInMonth = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
     const blanks = (firstDay.getDay() + 6) % 7;
-    const cells = `${Array.from({ length: blanks }, () => `<div class="calendar-day outside-month"></div>`).join("")}${Array.from({ length: daysInMonth }, (_, i) => dayCell(new Date(start.getFullYear(), start.getMonth(), i + 1))).join("")}`;
-    container.innerHTML = `<div class="card calendar-period"><h3>${start.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h3>${weekdays}<div class="calendar-grid calendar-month">${cells}</div></div>`;
+    const monthDays = Array.from({ length: daysInMonth }, (_, i) => new Date(start.getFullYear(), start.getMonth(), i + 1));
+    const monthWeeks = [];
+    let currentWeek = Array(blanks).fill(null);
+    monthDays.forEach((day) => { currentWeek.push(day); if (currentWeek.length === 7) { monthWeeks.push(currentWeek); currentWeek = []; } });
+    if (currentWeek.length) monthWeeks.push([...currentWeek, ...Array(7 - currentWeek.length).fill(null)]);
+    const weeks = monthWeeks.map((days) => {
+      const dailyCards = days.map((d) => d ? `<div class="mobile-month-day"><div class="mobile-day-date"><span>${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][(d.getDay() + 6) % 7]}</span><strong>${d.getDate()}</strong>${byDate.has(isoDate(d)) ? '<i class="day-dot"></i>' : ""}</div>${byDate.has(isoDate(d)) ? workoutCard(byDate.get(isoDate(d))) : '<span class="mobile-rest">Rest</span>'}</div>` : '<div class="mobile-month-day empty"></div>').join("");
+      const desktopCells = days.map((d) => d ? dayCell(d) : '<div class="calendar-day outside-month"></div>').join("");
+      return `<div class="month-week-row"><div class="month-mobile-week">${dailyCards}</div><div class="month-desktop-week">${desktopCells}</div></div>`;
+    }).join("");
+    container.innerHTML = `<div class="card calendar-period"><h3>${start.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h3><div class="calendar-weekdays">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => `<div>${d}</div>`).join("")}</div>${weeks}</div>`;
   }
   document.getElementById("cal-prev").disabled = baseIndex + state.calendarOffset <= 0;
   document.getElementById("cal-next").disabled = baseIndex + state.calendarOffset >= periodCount - 1;

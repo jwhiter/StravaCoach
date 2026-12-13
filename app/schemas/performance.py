@@ -75,6 +75,11 @@ class RacePrediction(BaseModel):
     historical_activity_date: date | None = None
     historical_activity_name: str | None = None
     historical_reference_distance_km: float | None = None
+    best_recorded_time_seconds: int | None = None
+    best_recorded_pace_sec_per_km: float | None = None
+    best_recorded_activity_date: date | None = None
+    best_recorded_activity_name: str | None = None
+    best_recorded_distance_km: float | None = None
     endurance_adjustment_pct: float = 0.0
     historical_endurance_adjustment_pct: float = 0.0
     longest_recent_run_km: float | None = None
