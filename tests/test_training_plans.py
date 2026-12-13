@@ -7,6 +7,13 @@ from app.models.race import Race
 from app.services.performance_service import analyze_performance
 from app.services.plan_generator import generate_training_plan
 from app.services.plan_validator import PlanValidationError, validate_training_plan
+from app.schemas.training_plan import TrainingPlanGenerateRequest
+
+
+def test_generate_request_needs_only_race_id() -> None:
+    request = TrainingPlanGenerateRequest.model_validate({"race_id": 42})
+    assert request.race_id == 42
+    assert request.start_date is None
 
 
 def test_generate_5k_plan_with_insufficient_strava_data() -> None:

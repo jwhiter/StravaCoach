@@ -10,7 +10,6 @@ class TrainingPlanGenerateRequest(BaseModel):
     """Request to generate a periodized training plan for a target race."""
 
     race_id: int
-    race_name: str
     start_date: date | None = None
 
 
@@ -75,6 +74,7 @@ class TrainingPlanResponse(BaseModel):
     id: int
     user_id: int
     race_id: int
+    race_name: str
     version: int
     status: str
     start_date: date
