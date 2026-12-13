@@ -63,14 +63,14 @@ function renderChart(canvasId, config) {
   if (state.charts[canvasId]) state.charts[canvasId].destroy();
   const ctx = document.getElementById(canvasId);
   if (!ctx) return;
-  Chart.defaults.color = "#94a3b8";
-  Chart.defaults.borderColor = "#243047";
+  Chart.defaults.color = "#88766e";
+  Chart.defaults.borderColor = "#ebdfd2";
   state.charts[canvasId] = new Chart(ctx, {
     ...config,
     options: {
       responsive: true,
       maintainAspectRatio: false,
-      plugins: { legend: { labels: { color: "#f1f5f9" } } },
+      plugins: { legend: { labels: { color: "#5d4940", usePointStyle: true, pointStyle: "circle", padding: 18 } } },
       ...(config.options || {}),
     },
   });
@@ -307,17 +307,22 @@ async function loadCalendar(preferredPlanId = null) {
   };
   const workoutCard = (wk) => `
     <article class="calendar-workout ${escapeHtml(wk.intensity)} ${wk.status === "completed" ? "completed" : ""}">
-      <div class="workout-card-heading"><strong>${escapeHtml(wk.title)}</strong><span class="workout-status">${wk.status === "completed" ? "Done" : escapeHtml(wk.status)}</span></div>
-      <div class="workout-card-meta"><span>${wk.target_distance_km ?? 0} km</span>${wk.target_duration_minutes ? `<span>${wk.target_duration_minutes} min</span>` : ""}<span class="badge ${escapeHtml(wk.intensity)}">${escapeHtml(wk.intensity)}</span></div>
-      ${wk.target_pace_min_sec_km != null ? `<span class="workout-pace">${formatPaceRange(wk.target_pace_min_sec_km, wk.target_pace_max_sec_km)}</span>` : ""}
+      <div class="workout-card-heading"><span class="session-kind ${escapeHtml(wk.intensity)}">${escapeHtml(wk.workout_type || wk.intensity)}</span><span class="workout-status">${wk.status === "completed" ? "Completed" : "Planned"}</span></div>
+      <h4>${escapeHtml(wk.title)}</h4>
+      <div class="session-stats">
+        <div><span>Distance</span><strong>${wk.target_distance_km ?? 0} km</strong></div>
+        <div><span>Time</span><strong>${wk.target_duration_minutes ? `${wk.target_duration_minutes} min` : "—"}</strong></div>
+        <div><span>Target pace</span><strong>${wk.target_pace_min_sec_km != null ? formatPaceRange(wk.target_pace_min_sec_km, wk.target_pace_max_sec_km) : "By effort"}</strong></div>
+      </div>
       ${wk.main_set ? `<div class="workout-main-set">${escapeHtml(wk.main_set)}</div>` : `<span class="calendar-detail">${escapeHtml(wk.objective)}</span>`}
       ${wk.warmup || wk.recovery_intervals || wk.cooldown ? `<details class="workout-details"><summary>Session details</summary>${wk.warmup ? `<div><b>Warm-up</b> ${escapeHtml(wk.warmup)}</div>` : ""}${wk.recovery_intervals ? `<div><b>Recovery</b> ${escapeHtml(wk.recovery_intervals)}</div>` : ""}${wk.cooldown ? `<div><b>Cool-down</b> ${escapeHtml(wk.cooldown)}</div>` : ""}</details>` : ""}
       ${wk.workout_type !== "rest" ? `<button class="btn ${wk.status === "completed" ? "secondary" : "primary"} small" onclick="markWorkoutDone(${wk.id}, '${wk.status === "completed" ? "planned" : "completed"}')">${wk.status === "completed" ? "Undo done" : "Mark done"}</button>` : ""}
     </article>`;
-  const dayCell = (day, inMonth = true) => {
+  const dayCell = (day, inMonth = true, activeDay = false) => {
     const key = isoDate(day);
     const wk = byDate.get(key);
-    return `<div class="calendar-day ${inMonth ? "" : "outside-month"}"><div class="calendar-day-number">${day.getDate()}</div>${wk ? workoutCard(wk) : ""}</div>`;
+    const isToday = isoDate(day) === isoDate(today);
+    return `<div class="calendar-day ${inMonth ? "" : "outside-month"} ${activeDay ? "active-day" : ""}"><div class="calendar-day-number"><span>${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][(day.getDay() + 6) % 7]}</span><strong>${day.getDate()}</strong>${isToday ? "<i>Today</i>" : ""}${wk ? `<b class="day-dot ${wk.status === "completed" ? "done" : ""}"></b>` : ""}</div>${wk ? workoutCard(wk) : `<div class="rest-day">Rest &amp; recover</div>`}</div>`;
   };
   const weekdays = `<div class="calendar-weekdays">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => `<div>${d}</div>`).join("")}</div>`;
   const dates = [...byDate.keys()].map(toDate).sort((a, b) => a - b);
@@ -338,7 +343,11 @@ async function loadCalendar(preferredPlanId = null) {
     const index = Math.max(0, Math.min(weekStarts.length - 1, baseIndex + state.calendarOffset));
     const start = toDate(weekStarts[index]);
     const cells = Array.from({ length: 7 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return dayCell(d); }).join("");
-    container.innerHTML = `<div class="card calendar-period"><h3>Week of ${weekStarts[index]}</h3>${weekdays}<div class="calendar-grid calendar-week">${cells}</div></div>`;
+    const weekDates = Array.from({ length: 7 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; });
+    const activeDate = weekDates.find((d) => byDate.has(isoDate(d))) || weekDates[0];
+    const activeWorkout = byDate.get(isoDate(activeDate));
+    const weekStrip = weekDates.map((d) => `<div class="week-strip-day ${isoDate(d) === isoDate(activeDate) ? "selected" : ""} ${byDate.has(isoDate(d)) ? "has-session" : ""}"><span>${["M", "T", "W", "T", "F", "S", "S"][(d.getDay() + 6) % 7]}</span><strong>${d.getDate()}</strong><i></i></div>`).join("");
+    container.innerHTML = `<div class="week-agenda"><section class="week-overview"><div class="week-greeting"><div><span>YOUR TRAINING PLAN</span><h3>${escapeHtml(plan.race_name || "Race training")}</h3></div><span class="week-count">WEEK ${index + 1}</span></div><div class="week-strip">${weekStrip}</div><div class="week-caption"><strong>Week ${index + 1}</strong><span>${weekDates[0].toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${weekDates[6].toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span></div></section><section class="week-session-list"><div class="session-list-heading"><div><span>THIS WEEK</span><h3>Training agenda</h3></div><span class="session-count">${weekDates.filter((d) => byDate.has(isoDate(d))).length} sessions</span></div>${weekDates.map((d) => { const wk = byDate.get(isoDate(d)); return `<div class="agenda-row ${wk ? "" : "agenda-rest"}"><div class="agenda-date"><span>${["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][(d.getDay() + 6) % 7]}</span><strong>${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}</strong></div><div class="agenda-content">${wk ? workoutCard(wk) : `<div class="rest-card"><span class="rest-icon">✦</span><div><strong>Rest and recover</strong><small>Take it easy today. Recovery is part of training.</small></div></div>`}</div></div>`; }).join("")}</section></div>`;
   } else {
     const index = Math.max(0, Math.min(monthStarts.length - 1, baseIndex + state.calendarOffset));
     const start = toDate(monthStarts[index]);

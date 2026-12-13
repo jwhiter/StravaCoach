@@ -82,10 +82,19 @@ def _race_predictions(
     predictions: list[RacePrediction] = []
     longest_recent_km = max((r.distance_meters / 1000 for r in recent_runs), default=0.0)
     longest_historical_km = max((r.distance_meters / 1000 for r in historical_runs), default=0.0)
+
+    def reference_candidates(runs: list[Activity], min_ref_km: float, target_km: float) -> list[Activity]:
+        eligible = [r for r in runs if r.distance_meters >= min_ref_km * 1000]
+        # Prefer an effort at least 40% of the target distance when one exists.
+        # For a marathon this naturally uses a half-marathon-scale result over a
+        # very short race equivalent; shorter efforts remain the fallback.
+        distance_supported = [r for r in eligible if r.distance_meters / 1000 >= target_km * 0.4]
+        return distance_supported or eligible
+
     for race_type, target_km in RACE_DISTANCES_KM.items():
         min_ref_km = minimum_reference_km[race_type]
-        recent_candidates = [r for r in recent_runs if r.distance_meters >= min_ref_km * 1000]
-        history_candidates = [r for r in historical_runs if r.distance_meters >= min_ref_km * 1000]
+        recent_candidates = reference_candidates(recent_runs, min_ref_km, target_km)
+        history_candidates = reference_candidates(historical_runs, min_ref_km, target_km)
         recent_results = [
             (activity, *_endurance_adjusted_prediction(activity, target_km, longest_recent_km))
             for activity in recent_candidates
