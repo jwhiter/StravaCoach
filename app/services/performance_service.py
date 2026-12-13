@@ -19,9 +19,13 @@ from app.schemas.performance import (
 
 RUNNING_TYPES = {"Run", "TrailRun", "VirtualRun", "Treadmill", "Carrera"}
 RACE_DISTANCES_KM = {
+    "1_mile": 1.60934,
+    "3k": 3.0,
     "5k": 5.0,
     "10k": 10.0,
+    "15k": 15.0,
     "half_marathon": 21.0975,
+    "30k": 30.0,
     "marathon": 42.195,
 }
 
@@ -221,7 +225,10 @@ def analyze_performance(
     # Race predictions via Riegel's formula with distance-suitability guards
     ref_candidates = [r for r in valid_runs if r.distance_meters >= 3000]
     predictions: list[RacePrediction] = []
-    min_ref_km_for_target = {"5k": 3.0, "10k": 3.0, "half_marathon": 5.0, "marathon": 10.0}
+    min_ref_km_for_target = {
+        "1_mile": 3.0, "3k": 3.0, "5k": 3.0, "10k": 3.0,
+        "15k": 5.0, "half_marathon": 5.0, "30k": 10.0, "marathon": 10.0,
+    }
     for rt, dist_km in RACE_DISTANCES_KM.items():
         suitable = [r for r in ref_candidates if r.distance_meters >= min_ref_km_for_target[rt] * 1000.0]
         if not suitable:

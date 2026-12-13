@@ -2,6 +2,7 @@ const state = {
   token: localStorage.getItem("sc_token"),
   isRegister: false,
   calendarMode: "month",
+  calendarOffset: 0,
   conversationId: null,
   plans: [],
   charts: {},
@@ -33,6 +34,25 @@ function formatDuration(seconds) {
   const s = Math.round(seconds % 60);
   if (h > 0) return `${h}h ${String(m).padStart(2, "0")}m`;
   return `${m}m ${String(s).padStart(2, "0")}s`;
+}
+
+function formatEffortName(type) {
+  return ({
+    "1_mile": "1 Mile",
+    "3k": "3K",
+    "5k": "5K",
+    "10k": "10K",
+    "15k": "15K",
+    half_marathon: "Half Marathon",
+    "30k": "30K",
+    marathon: "Marathon",
+  })[type] || type;
+}
+
+function formatPaceRange(minSeconds, maxSeconds) {
+  if (minSeconds == null || maxSeconds == null) return "Pace guided by effort";
+  const pace = (seconds) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, "0")}/km`;
+  return `${pace(minSeconds)}–${pace(maxSeconds)}/km`;
 }
 
 function renderChart(canvasId, config) {
@@ -166,11 +186,17 @@ async function loadPerformance() {
     api(`/api/v1/performance/yoy?year=${year}&compare_year=${cmpYear}&ytd=${ytd}`),
   ]);
 
-  if (!yearSel.options.length) {
-    const years = yoy.available_years.length ? yoy.available_years : [currentYear, currentYear - 1];
-    yearSel.innerHTML = years.map((y) => `<option value="${y}" ${y == year ? "selected" : ""}>${y}</option>`).join("");
-    cmpSel.innerHTML = years.map((y) => `<option value="${y}" ${y == cmpYear ? "selected" : ""}>${y}</option>`).join("");
-  }
+  const years = [...new Set([
+    ...yoy.available_years,
+    Number(year),
+    Number(cmpYear),
+    currentYear,
+    currentYear - 1,
+  ])].sort((a, b) => b - a);
+  yearSel.innerHTML = years.map((y) => `<option value="${y}">${y}</option>`).join("");
+  cmpSel.innerHTML = years.map((y) => `<option value="${y}">${y}</option>`).join("");
+  yearSel.value = String(year);
+  cmpSel.value = String(cmpYear);
   document.getElementById("yoy-cutoff-label").textContent = `Comparison window: ${yoy.cutoff_label}`;
 
   document.getElementById("yoy-kpis").innerHTML = `
@@ -232,7 +258,7 @@ async function loadPerformance() {
   document.getElementById("performance-predictions").innerHTML = `
     <div class="list">
       <div class="list-item"><strong>Threshold Pace:</strong> ${formatPace(p.threshold_pace.value)} <span class="muted small">(${p.threshold_pace.confidence})</span></div>
-      ${p.race_predictions.map((r) => `<div class="list-item"><strong>${r.race_type.toUpperCase()}</strong>: ${r.predicted_time_seconds ? `${formatDuration(r.predicted_time_seconds)} (${formatPace(r.predicted_pace_sec_per_km)})` : "Insufficient data"} <span class="muted small">[${r.confidence}]</span></div>`).join("")}
+      ${p.race_predictions.map((r) => `<div class="list-item"><strong>${formatEffortName(r.race_type)}</strong>: ${r.predicted_time_seconds ? `${formatDuration(r.predicted_time_seconds)} (${formatPace(r.predicted_pace_sec_per_km)})` : "Insufficient data"} <span class="muted small">[${r.confidence}]</span><div class="muted small">${escapeHtml(r.basis)}</div></div>`).join("")}
     </div>
   `;
 }
@@ -241,34 +267,70 @@ async function loadCalendar() {
   const plans = await api("/api/v1/training-plans");
   state.plans = plans;
   const sel = document.getElementById("calendar-plan-select");
+  const selectedPlanId = sel.value;
   sel.innerHTML = plans.map((p) => `<option value="${p.id}">Plan #${p.id} (v${p.version} · ${p.status})</option>`).join("");
   const container = document.getElementById("calendar-container");
   if (!plans.length) {
     container.innerHTML = `<div class="card"><p class="muted">No training plans yet. Create a race and generate a plan.</p></div>`;
     return;
   }
+  sel.value = plans.some((p) => String(p.id) === selectedPlanId) ? selectedPlanId : String(plans[0].id);
   const plan = plans.find((p) => String(p.id) === sel.value) || plans[0];
-  const weeks = state.calendarMode === "week" ? plan.weeks.slice(0, 1) : plan.weeks;
-  container.innerHTML = weeks.map((w) => `
-    <div class="card mt">
-      <div class="section-header">
-        <h4>Week ${w.week_number} — ${escapeHtml(w.phase.replace("_", " ").toUpperCase())}</h4>
-        <span class="muted small">${w.target_distance_km} km · ${w.target_sessions} runs</span>
-      </div>
-      <div class="list mt">
-        ${w.workouts.map((wk) => `
-          <div class="list-item row" style="justify-content:space-between">
-            <div>
-              <strong>${wk.scheduled_date}</strong> · ${escapeHtml(wk.title)} (${wk.target_distance_km ?? 0} km)
-              <span class="badge ${wk.intensity}">${wk.intensity}</span>
-              <span class="muted small">[${wk.status}]</span>
-            </div>
-            ${wk.workout_type !== "rest" && wk.status !== "completed" ? `<button class="btn secondary small" onclick="markWorkoutDone(${wk.id})">Mark Done</button>` : ""}
-          </div>
-        `).join("")}
-      </div>
-    </div>
-  `).join("");
+  const workouts = plan.weeks.flatMap((week) => week.workouts);
+  const byDate = new Map();
+  workouts.forEach((workout) => byDate.set(workout.scheduled_date, workout));
+  const toDate = (iso) => new Date(`${iso}T00:00:00`);
+  const isoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+  const mondayOf = (d) => {
+    const monday = new Date(d);
+    monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+    monday.setHours(0, 0, 0, 0);
+    return monday;
+  };
+  const workoutCard = (wk) => `
+    <article class="calendar-workout ${escapeHtml(wk.intensity)}">
+      <strong>${escapeHtml(wk.title)}</strong>
+      <span>${wk.target_distance_km ?? 0} km · ${escapeHtml(wk.intensity)}</span>
+      ${wk.target_pace_min_sec_km != null ? `<span>${formatPaceRange(wk.target_pace_min_sec_km, wk.target_pace_max_sec_km)}</span>` : ""}
+      ${wk.main_set ? `<span class="calendar-detail">${escapeHtml(wk.main_set)}${wk.recovery_intervals ? ` · ${escapeHtml(wk.recovery_intervals)}` : ""}</span>` : ""}
+      ${wk.workout_type !== "rest" && wk.status !== "completed" ? `<button class="btn secondary small" onclick="markWorkoutDone(${wk.id})">Mark Done</button>` : `<span class="muted small">${escapeHtml(wk.status)}</span>`}
+    </article>`;
+  const dayCell = (day, inMonth = true) => {
+    const key = isoDate(day);
+    const wk = byDate.get(key);
+    return `<div class="calendar-day ${inMonth ? "" : "outside-month"}"><div class="calendar-day-number">${day.getDate()}</div>${wk ? workoutCard(wk) : ""}</div>`;
+  };
+  const weekdays = `<div class="calendar-weekdays">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => `<div>${d}</div>`).join("")}</div>`;
+  const dates = [...byDate.keys()].map(toDate).sort((a, b) => a - b);
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const weekStarts = [...new Set(dates.map((d) => isoDate(mondayOf(d))))].sort();
+  const monthStarts = [...new Set(dates.map((d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-01`))].sort();
+  const chooseIndex = (keys, currentKey) => {
+    const exact = keys.indexOf(currentKey);
+    if (exact >= 0) return exact;
+    const upcoming = keys.findIndex((key) => key >= currentKey);
+    return upcoming >= 0 ? upcoming : Math.max(0, keys.length - 1);
+  };
+  const baseIndex = state.calendarMode === "week"
+    ? chooseIndex(weekStarts, isoDate(mondayOf(today)))
+    : chooseIndex(monthStarts, `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}-01`);
+  const periodCount = state.calendarMode === "week" ? weekStarts.length : monthStarts.length;
+  if (state.calendarMode === "week") {
+    const index = Math.max(0, Math.min(weekStarts.length - 1, baseIndex + state.calendarOffset));
+    const start = toDate(weekStarts[index]);
+    const cells = Array.from({ length: 7 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return dayCell(d); }).join("");
+    container.innerHTML = `<div class="card calendar-period"><h3>Week of ${weekStarts[index]}</h3>${weekdays}<div class="calendar-grid calendar-week">${cells}</div></div>`;
+  } else {
+    const index = Math.max(0, Math.min(monthStarts.length - 1, baseIndex + state.calendarOffset));
+    const start = toDate(monthStarts[index]);
+    const firstDay = new Date(start.getFullYear(), start.getMonth(), 1);
+    const daysInMonth = new Date(start.getFullYear(), start.getMonth() + 1, 0).getDate();
+    const blanks = (firstDay.getDay() + 6) % 7;
+    const cells = `${Array.from({ length: blanks }, () => `<div class="calendar-day outside-month"></div>`).join("")}${Array.from({ length: daysInMonth }, (_, i) => dayCell(new Date(start.getFullYear(), start.getMonth(), i + 1))).join("")}`;
+    container.innerHTML = `<div class="card calendar-period"><h3>${start.toLocaleDateString(undefined, { month: "long", year: "numeric" })}</h3>${weekdays}<div class="calendar-grid calendar-month">${cells}</div></div>`;
+  }
+  document.getElementById("cal-prev").disabled = baseIndex + state.calendarOffset <= 0;
+  document.getElementById("cal-next").disabled = baseIndex + state.calendarOffset >= periodCount - 1;
 }
 
 window.markWorkoutDone = async (id) => {
@@ -283,6 +345,7 @@ async function loadRaces() {
     ? races.map((r) => `
       <div class="list-item">
         <strong>${escapeHtml(r.name)}</strong> (${r.race_type} · ${r.race_date} · Priority ${r.priority})<br/>
+        ${r.target_time_seconds ? `<span class="muted small">Goal ${formatDuration(r.target_time_seconds)} · ${formatPace(r.target_time_seconds / (r.distance_meters / 1000))}</span><br/>` : ""}
         <span class="muted small">${escapeHtml(r.preparation_assessment)}</span>
         <div class="row mt">
           <button class="btn primary small" onclick="generatePlan(${r.id})">Generate Plan</button>
@@ -377,8 +440,11 @@ document.querySelectorAll(".nav-item").forEach((btn) => {
   };
 });
 
-document.getElementById("cal-view-week").onclick = () => { state.calendarMode = "week"; loadCalendar(); };
-document.getElementById("cal-view-month").onclick = () => { state.calendarMode = "month"; loadCalendar(); };
+document.getElementById("cal-view-week").onclick = () => { state.calendarMode = "week"; state.calendarOffset = 0; loadCalendar(); };
+document.getElementById("cal-view-month").onclick = () => { state.calendarMode = "month"; state.calendarOffset = 0; loadCalendar(); };
+document.getElementById("cal-prev").onclick = () => { state.calendarOffset -= 1; loadCalendar(); };
+document.getElementById("cal-next").onclick = () => { state.calendarOffset += 1; loadCalendar(); };
+document.getElementById("calendar-plan-select").onchange = () => { state.calendarOffset = 0; loadCalendar(); };
 document.getElementById("perf-window").onchange = loadPerformance;
 document.getElementById("yoy-year").onchange = loadPerformance;
 document.getElementById("yoy-compare-year").onchange = loadPerformance;
@@ -401,12 +467,21 @@ document.getElementById("race-form").onsubmit = async (e) => {
       race_type: document.getElementById("race-type").value,
       distance_meters: Number(document.getElementById("race-distance").value),
       race_date: document.getElementById("race-date").value,
+      target_time_seconds: document.getElementById("race-target-time").value
+        ? Math.round(Number(document.getElementById("race-target-time").value) * 60)
+        : null,
       priority: document.getElementById("race-priority").value,
     },
   });
   showBanner("Race created.");
   e.target.reset();
   await loadRaces();
+};
+
+document.getElementById("race-type").onchange = (e) => {
+  const standardDistances = { "5k": 5000, "10k": 10000, half_marathon: 21097.5, marathon: 42195 };
+  const distanceInput = document.getElementById("race-distance");
+  if (standardDistances[e.target.value]) distanceInput.value = standardDistances[e.target.value];
 };
 
 document.getElementById("coach-form").onsubmit = async (e) => {

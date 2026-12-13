@@ -42,8 +42,17 @@ def validate_training_plan(
 
         # Check at least 1 rest or recovery day per week
         rest_or_rec = sum(1 for w in week.workouts if w.workout_type in {"rest", "recovery"})
-        if rest_or_rec < 1:
+        if len({w.scheduled_date for w in week.workouts}) > 1 and rest_or_rec < 1:
             errors.append(f"Week {week.week_number}: must include at least 1 rest or recovery day.")
+
+        run_sessions = sum(1 for w in week.workouts if w.workout_type != "rest")
+        if run_sessions != week.target_sessions:
+            errors.append(
+                f"Week {week.week_number}: target_sessions ({week.target_sessions}) "
+                f"does not match scheduled sessions ({run_sessions})."
+            )
+        if run_sessions > 5:
+            errors.append(f"Week {week.week_number}: no more than 5 run sessions are allowed.")
 
         # Check no consecutive hard sessions
         sorted_workouts = sorted(week.workouts, key=lambda w: w.scheduled_date)

@@ -98,6 +98,24 @@ h2, h3, h4 { margin: 0; font-weight: 600; }
 
 .chart-wrap { position: relative; height: 260px; margin-top: 0.75rem; }
 
+.calendar-period { overflow: hidden; }
+.calendar-period h3 { margin-bottom: 0.9rem; }
+.calendar-weekdays, .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(100px, 1fr)); }
+.calendar-weekdays { color: var(--muted); font-size: 0.8rem; font-weight: 700; text-align: center; }
+.calendar-weekdays > div { padding: 0.5rem; border-bottom: 1px solid var(--border); }
+.calendar-grid { overflow-x: auto; }
+.calendar-day { min-height: 132px; padding: 0.4rem; border: 1px solid var(--border); background: rgba(11, 17, 32, 0.36); }
+.calendar-day.outside-month { background: rgba(11, 17, 32, 0.12); }
+.calendar-day-number { color: var(--muted); font-size: 0.78rem; margin-bottom: 0.3rem; }
+.calendar-workout { display: flex; flex-direction: column; gap: 0.25rem; padding: 0.45rem; border-left: 3px solid var(--blue); background: rgba(56, 189, 248, 0.1); border-radius: 5px; font-size: 0.76rem; overflow-wrap: anywhere; }
+.calendar-workout.easy { border-left-color: var(--easy); background: rgba(34, 197, 94, 0.1); }
+.calendar-workout.moderate { border-left-color: var(--moderate); background: rgba(245, 158, 11, 0.1); }
+.calendar-workout.hard { border-left-color: var(--hard); background: rgba(239, 68, 68, 0.11); }
+.calendar-workout.rest { border-left-color: #64748b; background: rgba(100, 116, 139, 0.1); }
+.calendar-workout .calendar-detail { color: var(--muted); }
+.calendar-workout .btn { align-self: flex-start; margin-top: 0.2rem; }
+button:disabled { opacity: 0.4; cursor: default; }
+
 .field { margin-bottom: 0.9rem; display: flex; flex-direction: column; gap: 0.35rem; }
 label { font-size: 0.86rem; color: var(--muted); }
 input, select, textarea {

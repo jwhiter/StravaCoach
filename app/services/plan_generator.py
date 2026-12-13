@@ -28,9 +28,19 @@ def _assign_phase(week_idx: int, total_weeks: int, race_type: str) -> str:
 
 
 def _pace_targets(
-    threshold_pace: float | None, intensity: str
+    threshold_pace: float | None,
+    intensity: str,
+    goal_pace: float | None = None,
 ) -> tuple[float | None, float | None]:
-    """Return (min_sec_km, max_sec_km) only when threshold_pace is supported by data."""
+    """Return pace bounds in seconds/km using measured fitness and race goal."""
+    if goal_pace is not None:
+        if intensity == "easy":
+            safe_anchor = max(goal_pace, threshold_pace or goal_pace)
+            return round(safe_anchor * 1.18, 1), round(safe_anchor * 1.32, 1)
+        if intensity == "moderate":
+            return round(goal_pace * 1.04, 1), round(goal_pace * 1.12, 1)
+        if intensity == "hard":
+            return round(goal_pace * 0.95, 1), round(goal_pace * 1.01, 1)
     if threshold_pace is None:
         return None, None
     if intensity == "easy":
@@ -40,6 +50,26 @@ def _pace_targets(
     if intensity == "hard":
         return round(threshold_pace * 0.95, 1), round(threshold_pace * 1.03, 1)
     return None, None
+
+
+def _quality_set(race_type: str, phase: str) -> tuple[str, str, str]:
+    """Return a concrete workout title, repetition set, and recovery prescription."""
+    if phase == "aerobic":
+        return (
+            "Tempo Run",
+            "3 x 8 min at comfortably hard tempo effort",
+            "2 min easy jog between repetitions",
+        )
+    prescriptions = {
+        "5k": ("5 x 800 m at 5K effort", "2 min easy jog between repetitions"),
+        "10k": ("5 x 1 km at 10K effort", "2 min easy jog between repetitions"),
+        "half_marathon": ("3 x 2 km at goal half-marathon effort", "3 min easy jog between repetitions"),
+        "marathon": ("3 x 3 km at goal marathon effort", "1 km easy jog between repetitions"),
+    }
+    reps, recovery = prescriptions.get(race_type, ("5 x 1 km at threshold effort", "2 min easy jog between repetitions"))
+    if phase == "race_specific":
+        return "Race-Pace Intervals", reps, recovery
+    return "Threshold Intervals", "4 x 6 min at threshold effort", "90 sec easy jog between repetitions"
 
 
 def generate_training_plan(
@@ -59,13 +89,26 @@ def generate_training_plan(
         raise ValueError("Cannot generate a training plan for a race in the past or today.")
 
     total_weeks = max(1, (days_until + 6) // 7)
-    base_km = max(15.0, min(perf.average_weekly_km or 20.0, 90.0))
+    base_km = max(8.0, min(perf.average_weekly_km or 12.0, 90.0))
     if profile and profile.weekly_availability_hours:
         # Cap starting volume by available hours (~10 km/hour)
         base_km = min(base_km, max(12.0, profile.weekly_availability_hours * 10.0))
 
     rest_days = {d.strip().lower() for d in (profile.preferred_rest_days or [])} if profile else set()
     threshold = perf.threshold_pace.value
+    goal_pace: float | None = None
+    if race.target_time_seconds and race.distance_meters > 0:
+        requested_pace = race.target_time_seconds / (race.distance_meters / 1000.0)
+        prediction = next((p for p in perf.race_predictions if p.race_type == race.race_type), None)
+        if prediction and prediction.predicted_time_seconds:
+            predicted_pace = prediction.predicted_time_seconds / (race.distance_meters / 1000.0)
+            if race.target_time_seconds < prediction.predicted_time_seconds * 0.90:
+                realism_note += (
+                    " The requested goal is over 10% faster than the current fitness estimate; "
+                    "quality paces are capped at the current estimate to keep training progressive."
+                )
+                requested_pace = max(requested_pace, predicted_pace)
+        goal_pace = requested_pace
 
     plan = TrainingPlan(
         user_id=user_id,
@@ -79,6 +122,11 @@ def generate_training_plan(
     )
 
     current_km = base_km
+    observed_sessions = round(perf.sessions_per_week) if perf.sessions_per_week else 3
+    session_cap = 3 if base_km < 25 else 4 if base_km < 45 else 5
+    if profile and profile.weekly_availability_hours:
+        session_cap = min(session_cap, max(2, round(profile.weekly_availability_hours * 0.9)))
+    session_cap = max(2, min(session_cap, observed_sessions if perf.sessions_per_week else session_cap))
     for w_idx in range(total_weeks):
         week_start = plan_start + timedelta(days=w_idx * 7)
         phase = _assign_phase(w_idx, total_weeks, race.race_type)
@@ -93,7 +141,8 @@ def generate_training_plan(
             current_km = round(min(current_km * 1.08, base_km * 1.6), 1)
             week_km = current_km
 
-        # Determine runnable days in this week (respecting preferred_rest_days & race_date)
+        # Select spaced training days, favoring a midweek quality session and a
+        # weekend long run while honoring preferred rest days.
         runnable_dates: list[date] = []
         rest_dates: list[date] = []
         for d_off in range(7):
@@ -105,16 +154,32 @@ def generate_training_plan(
             else:
                 runnable_dates.append(d)
 
-        # Ensure at least 1 rest day per week
-        if not rest_dates and len(runnable_dates) > 1:
-            rest_dates.append(runnable_dates.pop(0))
-
-        n_runs = max(1, min(len(runnable_dates), 4 if week_km < 35 else 5))
-        selected_run_dates = runnable_dates[:n_runs]
-        extra_rest = runnable_dates[n_runs:]
+        if not runnable_dates:
+            raise ValueError(f"No available training days in week {w_idx + 1}; check preferred rest days.")
+        # A partial race week may have fewer days available than the weekly cap.
+        preferred_weekdays = {
+            2: [2, 6],
+            3: [1, 3, 6],
+            4: [0, 2, 4, 6],
+            5: [0, 1, 3, 5, 6],
+        }
+        n_runs = min(len(runnable_dates), session_cap)
+        if len(runnable_dates) > 1:
+            n_runs = min(n_runs, len(runnable_dates) - 1)
+        weekday_order = preferred_weekdays.get(n_runs, list(range(7)))
+        preferred_dates = [week_start + timedelta(days=d) for d in weekday_order]
+        selected_run_dates = [d for d in preferred_dates if d in runnable_dates][:n_runs]
+        if len(selected_run_dates) < n_runs:
+            remaining = [d for d in runnable_dates if d not in selected_run_dates]
+            selected_run_dates.extend(remaining[: n_runs - len(selected_run_dates)])
+        selected_run_dates.sort()
+        extra_rest = [d for d in runnable_dates if d not in selected_run_dates]
+        # Even a low-volume plan keeps at least one full rest day when possible.
+        if not rest_dates and extra_rest:
+            rest_dates.append(extra_rest.pop(0))
         all_rest = sorted(rest_dates + extra_rest)
 
-        long_km = round(week_km * 0.32, 1)
+        long_km = round(week_km if n_runs == 1 else week_km * 0.34, 1)
         remaining_km = max(0.0, week_km - long_km)
         other_km = round(remaining_km / max(n_runs - 1, 1), 1) if n_runs > 1 else 0.0
         # Adjust long_km so sum matches week_km
@@ -131,27 +196,30 @@ def generate_training_plan(
 
         for idx, d in enumerate(selected_run_dates):
             is_long = idx == len(selected_run_dates) - 1
-            is_quality = (
-                not is_long
-                and idx == 1
-                and phase in {"threshold", "race_specific", "aerobic"}
-                and n_runs >= 3
-            )
+            is_quality = not is_long and idx == max(0, len(selected_run_dates) // 2) and phase in {
+                "threshold", "race_specific", "aerobic"
+            } and n_runs >= 3
             if is_long:
                 w_type, intensity, dist = "long_run", "easy", long_km
                 title = "Long Run"
                 obj = "Build aerobic endurance and musculoskeletal resilience."
             elif is_quality:
-                w_type = "tempo" if phase == "aerobic" else "threshold_intervals"
+                title, main_set, recovery = _quality_set(race.race_type, phase)
+                w_type = "tempo" if phase == "aerobic" else "intervals"
                 intensity, dist = "hard", other_km
-                title = "Quality Session"
                 obj = "Improve lactate threshold and running economy."
             else:
                 w_type, intensity, dist = "easy", "easy", other_km
                 title = "Easy Run"
                 obj = "Aerobic maintenance and active recovery."
 
-            p_min, p_max = _pace_targets(threshold, intensity)
+            p_min, p_max = _pace_targets(threshold, intensity, goal_pace)
+            pace_note = (
+                f" Target pace {int(p_min // 60)}:{int(p_min % 60):02d}–{int(p_max // 60)}:{int(p_max % 60):02d}/km."
+                if p_min is not None and p_max is not None
+                else ""
+            )
+            description = f"{title}: {dist:.1f} km ({intensity} effort).{pace_note}"
             week.workouts.append(
                 Workout(
                     plan_id=0,
@@ -160,11 +228,15 @@ def generate_training_plan(
                     workout_type=w_type,
                     title=title,
                     objective=obj,
-                    description=f"{title}: {dist:.1f} km ({intensity} effort).",
+                    description=description,
                     target_distance_km=dist,
                     target_duration_minutes=int(round(dist * 6)),
                     target_pace_min_sec_km=p_min,
                     target_pace_max_sec_km=p_max,
+                    warmup="10–15 min easy running plus dynamic mobility." if is_quality else None,
+                    main_set=main_set if is_quality else None,
+                    recovery_intervals=recovery if is_quality else None,
+                    cooldown="10 min easy running." if is_quality else None,
                     intensity=intensity,
                     expected_load=round(dist * (1.5 if intensity == "hard" else 1.0), 1),
                     status="planned",
