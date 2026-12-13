@@ -98,12 +98,12 @@ h2, h3, h4 { margin: 0; font-weight: 600; }
 
 .chart-wrap { position: relative; height: 260px; margin-top: 0.75rem; }
 
-.calendar-period { overflow: hidden; }
+.calendar-period { overflow-x: auto; }
 .calendar-period h3 { margin-bottom: 0.9rem; }
 .calendar-weekdays, .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(100px, 1fr)); }
 .calendar-weekdays { color: var(--muted); font-size: 0.8rem; font-weight: 700; text-align: center; }
 .calendar-weekdays > div { padding: 0.5rem; border-bottom: 1px solid var(--border); }
-.calendar-grid { overflow-x: auto; }
+.calendar-grid { overflow: visible; }
 .calendar-day { min-height: 132px; padding: 0.4rem; border: 1px solid var(--border); background: rgba(11, 17, 32, 0.36); }
 .calendar-day.outside-month { background: rgba(11, 17, 32, 0.12); }
 .calendar-day-number { color: var(--muted); font-size: 0.78rem; margin-bottom: 0.3rem; }
@@ -114,6 +114,19 @@ h2, h3, h4 { margin: 0; font-weight: 600; }
 .calendar-workout.rest { border-left-color: #64748b; background: rgba(100, 116, 139, 0.1); }
 .calendar-workout .calendar-detail { color: var(--muted); }
 .calendar-workout .btn { align-self: flex-start; margin-top: 0.2rem; }
+.workout-card-heading, .workout-card-meta { display: flex; align-items: center; justify-content: space-between; gap: 0.3rem; }
+.workout-card-heading strong { line-height: 1.2; }
+.workout-status { color: var(--muted); font-size: 0.68rem; text-transform: uppercase; letter-spacing: 0.04em; }
+.calendar-workout.completed { opacity: 0.72; }
+.calendar-workout.completed .workout-status { color: var(--easy); }
+.workout-card-meta { justify-content: flex-start; flex-wrap: wrap; color: var(--muted); font-size: 0.72rem; }
+.workout-pace { font-weight: 700; color: var(--text); }
+.workout-main-set { padding: 0.4rem; border-radius: 5px; background: rgba(11, 17, 32, 0.55); font-size: 0.74rem; font-weight: 600; }
+.workout-details { color: var(--muted); font-size: 0.7rem; }
+.workout-details summary { cursor: pointer; color: var(--text); }
+.workout-details > div { margin-top: 0.25rem; }
+.btn.danger { background: rgba(239, 68, 68, 0.12); border-color: rgba(239, 68, 68, 0.45); color: #fecaca; }
+.btn.danger:hover { background: rgba(239, 68, 68, 0.2); }
 button:disabled { opacity: 0.4; cursor: default; }
 
 .field { margin-bottom: 0.9rem; display: flex; flex-direction: column; gap: 0.35rem; }

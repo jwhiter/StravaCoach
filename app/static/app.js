@@ -263,13 +263,15 @@ async function loadPerformance() {
   `;
 }
 
-async function loadCalendar() {
+async function loadCalendar(preferredPlanId = null) {
   const plans = await api("/api/v1/training-plans");
   state.plans = plans;
   const sel = document.getElementById("calendar-plan-select");
-  const selectedPlanId = sel.value;
+  const selectedPlanId = preferredPlanId || sel.value;
   sel.innerHTML = plans.map((p) => `<option value="${p.id}">Plan #${p.id} (v${p.version} · ${p.status})</option>`).join("");
   const container = document.getElementById("calendar-container");
+  document.getElementById("btn-delete-plan").disabled = plans.length === 0;
+  document.getElementById("btn-match-workouts").disabled = plans.length === 0;
   if (!plans.length) {
     container.innerHTML = `<div class="card"><p class="muted">No training plans yet. Create a race and generate a plan.</p></div>`;
     return;
@@ -288,12 +290,13 @@ async function loadCalendar() {
     return monday;
   };
   const workoutCard = (wk) => `
-    <article class="calendar-workout ${escapeHtml(wk.intensity)}">
-      <strong>${escapeHtml(wk.title)}</strong>
-      <span>${wk.target_distance_km ?? 0} km · ${escapeHtml(wk.intensity)}</span>
-      ${wk.target_pace_min_sec_km != null ? `<span>${formatPaceRange(wk.target_pace_min_sec_km, wk.target_pace_max_sec_km)}</span>` : ""}
-      ${wk.main_set ? `<span class="calendar-detail">${escapeHtml(wk.main_set)}${wk.recovery_intervals ? ` · ${escapeHtml(wk.recovery_intervals)}` : ""}</span>` : ""}
-      ${wk.workout_type !== "rest" && wk.status !== "completed" ? `<button class="btn secondary small" onclick="markWorkoutDone(${wk.id})">Mark Done</button>` : `<span class="muted small">${escapeHtml(wk.status)}</span>`}
+    <article class="calendar-workout ${escapeHtml(wk.intensity)} ${wk.status === "completed" ? "completed" : ""}">
+      <div class="workout-card-heading"><strong>${escapeHtml(wk.title)}</strong><span class="workout-status">${wk.status === "completed" ? "Done" : escapeHtml(wk.status)}</span></div>
+      <div class="workout-card-meta"><span>${wk.target_distance_km ?? 0} km</span>${wk.target_duration_minutes ? `<span>${wk.target_duration_minutes} min</span>` : ""}<span class="badge ${escapeHtml(wk.intensity)}">${escapeHtml(wk.intensity)}</span></div>
+      ${wk.target_pace_min_sec_km != null ? `<span class="workout-pace">${formatPaceRange(wk.target_pace_min_sec_km, wk.target_pace_max_sec_km)}</span>` : ""}
+      ${wk.main_set ? `<div class="workout-main-set">${escapeHtml(wk.main_set)}</div>` : `<span class="calendar-detail">${escapeHtml(wk.objective)}</span>`}
+      ${wk.warmup || wk.recovery_intervals || wk.cooldown ? `<details class="workout-details"><summary>Session details</summary>${wk.warmup ? `<div><b>Warm-up</b> ${escapeHtml(wk.warmup)}</div>` : ""}${wk.recovery_intervals ? `<div><b>Recovery</b> ${escapeHtml(wk.recovery_intervals)}</div>` : ""}${wk.cooldown ? `<div><b>Cool-down</b> ${escapeHtml(wk.cooldown)}</div>` : ""}</details>` : ""}
+      ${wk.workout_type !== "rest" ? `<button class="btn ${wk.status === "completed" ? "secondary" : "primary"} small" onclick="markWorkoutDone(${wk.id}, '${wk.status === "completed" ? "planned" : "completed"}')">${wk.status === "completed" ? "Undo done" : "Mark done"}</button>` : ""}
     </article>`;
   const dayCell = (day, inMonth = true) => {
     const key = isoDate(day);
@@ -333,14 +336,14 @@ async function loadCalendar() {
   document.getElementById("cal-next").disabled = baseIndex + state.calendarOffset >= periodCount - 1;
 }
 
-window.markWorkoutDone = async (id) => {
-  await api(`/api/v1/training-plans/workouts/${id}`, { method: "PATCH", body: { status: "completed" } });
-  showBanner("Workout marked completed.");
+window.markWorkoutDone = async (id, status) => {
+  await api(`/api/v1/training-plans/workouts/${id}`, { method: "PATCH", body: { status } });
+  showBanner(status === "completed" ? "Workout marked completed." : "Workout returned to planned status.");
   await loadCalendar();
 };
 
 async function loadRaces() {
-  const races = await api("/api/v1/races");
+  const [races, plans] = await Promise.all([api("/api/v1/races"), api("/api/v1/training-plans")]);
   document.getElementById("races-list").innerHTML = races.length
     ? races.map((r) => `
       <div class="list-item">
@@ -348,7 +351,7 @@ async function loadRaces() {
         ${r.target_time_seconds ? `<span class="muted small">Goal ${formatDuration(r.target_time_seconds)} · ${formatPace(r.target_time_seconds / (r.distance_meters / 1000))}</span><br/>` : ""}
         <span class="muted small">${escapeHtml(r.preparation_assessment)}</span>
         <div class="row mt">
-          <button class="btn primary small" onclick="generatePlan(${r.id})">Generate Plan</button>
+          <button class="btn primary small" onclick="generatePlan(${r.id})">${plans.some((p) => p.race_id === r.id) ? "Update Plan" : "Generate Plan"}</button>
           <button class="btn secondary small" onclick="deleteRace(${r.id})">Delete</button>
         </div>
       </div>
@@ -357,9 +360,20 @@ async function loadRaces() {
 }
 
 window.generatePlan = async (raceId) => {
-  await api("/api/v1/training-plans/generate", { method: "POST", body: { race_id: raceId } });
-  showBanner("Training plan generated!");
+  const plan = await api("/api/v1/training-plans/generate", { method: "POST", body: { race_id: raceId } });
+  showBanner(plan.version > 1 ? `Training plan updated (version ${plan.version}).` : "Training plan generated!");
+  await loadCalendar(String(plan.id));
+  await loadRaces();
+};
+
+window.deletePlan = async () => {
+  const planId = document.getElementById("calendar-plan-select").value;
+  if (!planId || !window.confirm("Remove this training plan and its scheduled workouts?")) return;
+  await api(`/api/v1/training-plans/${planId}`, { method: "DELETE" });
+  state.calendarOffset = 0;
+  showBanner("Training plan removed.");
   await loadCalendar();
+  await loadRaces();
 };
 
 window.deleteRace = async (raceId) => {
@@ -457,6 +471,7 @@ document.getElementById("btn-match-workouts").onclick = async () => {
   showBanner("Workouts matched against Strava activities.");
   await loadCalendar();
 };
+document.getElementById("btn-delete-plan").onclick = window.deletePlan;
 
 document.getElementById("race-form").onsubmit = async (e) => {
   e.preventDefault();
@@ -467,8 +482,8 @@ document.getElementById("race-form").onsubmit = async (e) => {
       race_type: document.getElementById("race-type").value,
       distance_meters: Number(document.getElementById("race-distance").value),
       race_date: document.getElementById("race-date").value,
-      target_time_seconds: document.getElementById("race-target-time").value
-        ? Math.round(Number(document.getElementById("race-target-time").value) * 60)
+      target_time_seconds: document.getElementById("race-target-pace").value
+        ? Math.round(Number(document.getElementById("race-target-pace").value) * 60 * (Number(document.getElementById("race-distance").value) / 1000))
         : null,
       priority: document.getElementById("race-priority").value,
     },
