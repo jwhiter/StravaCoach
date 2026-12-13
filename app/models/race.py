@@ -36,3 +36,4 @@ class Race(Base):
     )
 
     user = relationship("User", back_populates="races")
+    training_plans = relationship("TrainingPlan", back_populates="race", passive_deletes="all")

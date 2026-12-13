@@ -9,7 +9,7 @@ from app.models.athlete import AthleteProfile
 from app.models.coaching import PlanAdaptation, WorkoutMatch
 from app.models.race import Race
 from app.models.strava import Activity
-from app.models.training_plan import TrainingPlan, Workout
+from app.models.training_plan import TrainingPlan, TrainingWeek, Workout
 from app.models.user import User
 from app.schemas.training_plan import (
     TrainingPlanGenerateRequest,
@@ -25,16 +25,17 @@ router = APIRouter(prefix="/api/v1/training-plans", tags=["training-plans"])
 
 
 def _delete_plan_rows(db: Session, plans: list[TrainingPlan]) -> None:
-    """Delete plans and dependent audit/match rows without crossing owners."""
+    """Physically delete plans and all rows that depend on them."""
     plan_ids = [plan.id for plan in plans]
     if not plan_ids:
         return
-    workout_ids = [workout.id for plan in plans for week in plan.weeks for workout in week.workouts]
+    workout_ids = [row[0] for row in db.query(Workout.id).filter(Workout.plan_id.in_(plan_ids)).all()]
     db.query(PlanAdaptation).filter(PlanAdaptation.plan_id.in_(plan_ids)).delete(synchronize_session=False)
     if workout_ids:
         db.query(WorkoutMatch).filter(WorkoutMatch.workout_id.in_(workout_ids)).delete(synchronize_session=False)
-    for plan in plans:
-        db.delete(plan)
+    db.query(Workout).filter(Workout.plan_id.in_(plan_ids)).delete(synchronize_session=False)
+    db.query(TrainingWeek).filter(TrainingWeek.plan_id.in_(plan_ids)).delete(synchronize_session=False)
+    db.query(TrainingPlan).filter(TrainingPlan.id.in_(plan_ids)).delete(synchronize_session=False)
 
 
 @router.post("/generate", response_model=TrainingPlanResponse, status_code=status.HTTP_201_CREATED)

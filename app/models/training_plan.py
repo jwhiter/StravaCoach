@@ -38,6 +38,12 @@ class TrainingPlan(Base):
     )
 
     user = relationship("User", back_populates="training_plans")
+    race = relationship("Race", back_populates="training_plans")
+
+    @property
+    def race_name(self) -> str:
+        return self.race.name if self.race else "Training plan"
+
     weeks = relationship(
         "TrainingWeek",
         back_populates="plan",

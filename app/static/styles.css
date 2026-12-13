@@ -36,6 +36,7 @@ h3 { font-size: 1.08rem; }
 .app-shell { display: flex; min-height: 100vh; }
 .sidebar { width: 250px; background: #f2e8db; border-right: 1px solid #e8d9c8; padding: 1.45rem 1.1rem; display: flex; flex-direction: column; }
 .brand { font: 800 1.35rem 'Manrope', sans-serif; color: var(--primary); letter-spacing: -.055em; margin: .15rem .65rem 2rem; }
+.brand-mark { display: inline-grid; place-items: center; width: 35px; height: 35px; margin-right: .25rem; border-radius: 12px; background: #dce8d9; font-size: 1.1rem; vertical-align: middle; }
 .nav { display: flex; flex-direction: column; gap: .35rem; flex: 1; }
 .nav-item { text-align: left; background: transparent; border: 0; color: #755f54; padding: .76rem .9rem; border-radius: 12px; cursor: pointer; font: 600 .94rem 'DM Sans', sans-serif; transition: background .18s, color .18s, transform .18s; }
 .nav-item:hover { background: rgba(255,255,255,.62); color: var(--text); transform: translateX(2px); }

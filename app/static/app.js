@@ -47,7 +47,7 @@ function formatEffortName(type) {
     half_marathon: "Half Marathon",
     "30k": "30K",
     marathon: "Marathon",
-  })[type] || type;
+  })[type] || String(type || "").replace(/[_-]+/g, " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 function raceDistanceMeters(type) {
@@ -328,7 +328,7 @@ async function loadCalendar(preferredPlanId = null) {
   state.plans = plans;
   const sel = document.getElementById("calendar-plan-select");
   const selectedPlanId = preferredPlanId || sel.value;
-  sel.innerHTML = plans.map((p) => `<option value="${p.id}">Plan #${p.id} (v${p.version} · ${p.status})</option>`).join("");
+  sel.innerHTML = plans.map((p) => `<option value="${p.id}">${escapeHtml(p.race_name || "Race training")} · ${p.status === "active" ? "Active" : formatEffortName(p.status)}</option>`).join("");
   const container = document.getElementById("calendar-container");
   document.getElementById("btn-delete-plan").disabled = plans.length === 0;
   document.getElementById("btn-match-workouts").disabled = plans.length === 0;
@@ -351,7 +351,7 @@ async function loadCalendar(preferredPlanId = null) {
   };
   const workoutCard = (wk) => `
     <article class="calendar-workout ${escapeHtml(wk.intensity)} ${wk.status === "completed" ? "completed" : ""}">
-      <div class="workout-card-heading"><span class="session-kind ${escapeHtml(wk.intensity)}">${escapeHtml(wk.workout_type || wk.intensity)}</span><span class="workout-status">${wk.status === "completed" ? "Completed" : "Planned"}</span></div>
+      <div class="workout-card-heading"><span class="session-kind ${escapeHtml(wk.intensity)}">${escapeHtml(formatEffortName(wk.workout_type || wk.intensity))}</span><span class="workout-status">${wk.status === "completed" ? "Completed" : "Planned"}</span></div>
       <h4>${escapeHtml(wk.title)}</h4>
       <div class="session-stats">
         <div><span>Distance</span><strong>${wk.target_distance_km ?? 0} km</strong></div>
