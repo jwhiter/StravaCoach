@@ -61,6 +61,11 @@ h3 { font-size: 1.08rem; }
 .row { display: flex; gap: .55rem; align-items: center; flex-wrap: wrap; }
 .list { display: flex; flex-direction: column; gap: .7rem; }
 .list-item { padding: .85rem 1rem; background: #fffaf3; border: 1px solid var(--border); border-radius: 14px; }
+.plan-options { align-items: end; padding: .7rem; border-radius: 12px; background: #f7f2eb; }
+.plan-options label { display: flex; flex-direction: column; gap: .3rem; }
+.plan-options label.row { flex-direction: row; align-items: center; }
+.plan-options select { min-width: 108px; }
+.plan-options input[type="checkbox"] { accent-color: var(--primary); }
 .chart-wrap { position: relative; height: 260px; margin-top: .85rem; }
 
 .calendar-period { overflow-x: auto; }
@@ -92,6 +97,7 @@ h3 { font-size: 1.08rem; }
 .session-kind.moderate { color: #946425; background: #f7e8c8; }
 .session-kind.hard { color: #a14336; background: #f5ded7; }
 .session-kind.rest { color: #74655c; background: #eae3db; }
+.session-kind.strength { color: #71549a; background: #eee6f6; }
 .calendar-workout h4 { font-size: .95rem; }
 .session-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); padding: .6rem 0; border-top: 1px solid rgba(80, 66, 54, .12); border-bottom: 1px solid rgba(80, 66, 54, .12); }
 .session-stats > div { display: flex; flex-direction: column; gap: .12rem; min-width: 0; padding: 0 .45rem; border-right: 1px solid rgba(80, 66, 54, .15); }

@@ -76,6 +76,8 @@ def create_training_plan(
             perf=perf,
             start_date=payload.start_date,
             version=next_version,
+            run_days_per_week=payload.run_days_per_week,
+            include_strength=payload.include_strength,
         )
     except (ValueError, PlanValidationError) as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc

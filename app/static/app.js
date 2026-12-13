@@ -340,7 +340,11 @@ async function loadCalendar(preferredPlanId = null) {
   const plan = plans.find((p) => String(p.id) === sel.value) || plans[0];
   const workouts = plan.weeks.flatMap((week) => week.workouts);
   const byDate = new Map();
-  workouts.forEach((workout) => byDate.set(workout.scheduled_date, workout));
+  workouts.forEach((workout) => {
+    const sessions = byDate.get(workout.scheduled_date) || [];
+    sessions.push(workout);
+    byDate.set(workout.scheduled_date, sessions);
+  });
   const toDate = (iso) => new Date(`${iso}T00:00:00`);
   const isoDate = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
   const mondayOf = (d) => {
@@ -354,9 +358,9 @@ async function loadCalendar(preferredPlanId = null) {
       <div class="workout-card-heading"><span class="session-kind ${escapeHtml(wk.intensity)}">${escapeHtml(formatEffortName(wk.workout_type || wk.intensity))}</span><span class="workout-status">${wk.status === "completed" ? "Completed" : "Planned"}</span></div>
       <h4>${escapeHtml(wk.title)}</h4>
       <div class="session-stats">
-        <div><span>Distance</span><strong>${wk.target_distance_km ?? 0} km</strong></div>
+        <div><span>${wk.workout_type === "strength" ? "Session" : "Distance"}</span><strong>${wk.workout_type === "strength" ? "Strength" : `${wk.target_distance_km ?? 0} km`}</strong></div>
         <div><span>Time</span><strong>${wk.target_duration_minutes ? `${wk.target_duration_minutes} min` : "—"}</strong></div>
-        <div><span>Target pace</span><strong>${wk.target_pace_min_sec_km != null ? formatPaceRange(wk.target_pace_min_sec_km, wk.target_pace_max_sec_km) : "By effort"}</strong></div>
+        <div><span>${wk.workout_type === "strength" ? "Focus" : "Target pace"}</span><strong>${wk.workout_type === "strength" ? "Strength" : wk.target_pace_min_sec_km != null ? formatPaceRange(wk.target_pace_min_sec_km, wk.target_pace_max_sec_km) : "By effort"}</strong></div>
       </div>
       ${wk.main_set ? `<div class="workout-main-set">${escapeHtml(wk.main_set)}</div>` : `<span class="calendar-detail">${escapeHtml(wk.objective)}</span>`}
       ${wk.warmup || wk.recovery_intervals || wk.cooldown ? `<details class="workout-details"><summary>Session details</summary>${wk.warmup ? `<div><b>Warm-up</b> ${escapeHtml(wk.warmup)}</div>` : ""}${wk.recovery_intervals ? `<div><b>Recovery</b> ${escapeHtml(wk.recovery_intervals)}</div>` : ""}${wk.cooldown ? `<div><b>Cool-down</b> ${escapeHtml(wk.cooldown)}</div>` : ""}</details>` : ""}
@@ -364,9 +368,9 @@ async function loadCalendar(preferredPlanId = null) {
     </article>`;
   const dayCell = (day, inMonth = true, activeDay = false) => {
     const key = isoDate(day);
-    const wk = byDate.get(key);
+    const sessions = byDate.get(key) || [];
     const isToday = isoDate(day) === isoDate(today);
-    return `<div class="calendar-day ${inMonth ? "" : "outside-month"} ${activeDay ? "active-day" : ""}"><div class="calendar-day-number"><span>${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][(day.getDay() + 6) % 7]}</span><strong>${day.getDate()}</strong>${isToday ? "<i>Today</i>" : ""}${wk ? `<b class="day-dot ${wk.status === "completed" ? "done" : ""}"></b>` : ""}</div>${wk ? workoutCard(wk) : `<div class="rest-day">Rest &amp; recover</div>`}</div>`;
+    return `<div class="calendar-day ${inMonth ? "" : "outside-month"} ${activeDay ? "active-day" : ""}"><div class="calendar-day-number"><span>${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][(day.getDay() + 6) % 7]}</span><strong>${day.getDate()}</strong>${isToday ? "<i>Today</i>" : ""}${sessions.length ? `<b class="day-dot ${sessions.every((item) => item.status === "completed") ? "done" : ""}"></b>` : ""}</div>${sessions.length ? sessions.map(workoutCard).join("") : `<div class="rest-day">Rest &amp; recover</div>`}</div>`;
   };
   const weekdays = `<div class="calendar-weekdays">${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"].map((d) => `<div>${d}</div>`).join("")}</div>`;
   const dates = [...byDate.keys()].map(toDate).sort((a, b) => a - b);
@@ -388,10 +392,10 @@ async function loadCalendar(preferredPlanId = null) {
     const start = toDate(weekStarts[index]);
     const cells = Array.from({ length: 7 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return dayCell(d); }).join("");
     const weekDates = Array.from({ length: 7 }, (_, i) => { const d = new Date(start); d.setDate(start.getDate() + i); return d; });
+    const weekInfo = plan.weeks.find((week) => isoDate(mondayOf(toDate(week.start_date))) === weekStarts[index]);
     const activeDate = weekDates.find((d) => byDate.has(isoDate(d))) || weekDates[0];
-    const activeWorkout = byDate.get(isoDate(activeDate));
     const weekStrip = weekDates.map((d) => `<div class="week-strip-day ${isoDate(d) === isoDate(activeDate) ? "selected" : ""} ${byDate.has(isoDate(d)) ? "has-session" : ""}"><span>${["M", "T", "W", "T", "F", "S", "S"][(d.getDay() + 6) % 7]}</span><strong>${d.getDate()}</strong><i></i></div>`).join("");
-    container.innerHTML = `<div class="week-agenda"><section class="week-overview"><div class="week-greeting"><div><span>YOUR TRAINING PLAN</span><h3>${escapeHtml(plan.race_name || "Race training")}</h3></div><span class="week-count">WEEK ${index + 1}</span></div><div class="week-strip">${weekStrip}</div><div class="week-caption"><strong>Week ${index + 1}</strong><span>${weekDates[0].toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${weekDates[6].toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span></div></section><section class="week-session-list"><div class="session-list-heading"><div><span>THIS WEEK</span><h3>Training agenda</h3></div><span class="session-count">${weekDates.filter((d) => byDate.has(isoDate(d))).length} sessions</span></div>${weekDates.map((d) => { const wk = byDate.get(isoDate(d)); return `<div class="agenda-row ${wk ? "" : "agenda-rest"}"><div class="agenda-date"><span>${["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][(d.getDay() + 6) % 7]}</span><strong>${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}</strong></div><div class="agenda-content">${wk ? workoutCard(wk) : `<div class="rest-card"><span class="rest-icon">✦</span><div><strong>Rest and recover</strong><small>Take it easy today. Recovery is part of training.</small></div></div>`}</div></div>`; }).join("")}</section></div>`;
+    container.innerHTML = `<div class="week-agenda"><section class="week-overview"><div class="week-greeting"><div><span>YOUR TRAINING PLAN</span><h3>${escapeHtml(plan.race_name || "Race training")}</h3></div><span class="week-count">WEEK ${index + 1}</span></div><div class="week-strip">${weekStrip}</div><div class="week-caption"><strong>Week ${index + 1}</strong><span>${weekDates[0].toLocaleDateString(undefined, { month: "short", day: "numeric" })} – ${weekDates[6].toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span></div></section><section class="week-session-list"><div class="session-list-heading"><div><span>THIS WEEK</span><h3>Training agenda</h3><p class="muted small">${escapeHtml(weekInfo?.notes || "")}</p></div><span class="session-count">${weekDates.reduce((n, d) => n + (byDate.get(isoDate(d)) || []).length, 0)} sessions</span></div>${weekDates.map((d) => { const sessions = byDate.get(isoDate(d)) || []; return `<div class="agenda-row ${sessions.length ? "" : "agenda-rest"}"><div class="agenda-date"><span>${["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][(d.getDay() + 6) % 7]}</span><strong>${d.toLocaleDateString(undefined, { month: "short", day: "numeric" })}</strong></div><div class="agenda-content">${sessions.length ? sessions.map(workoutCard).join("") : `<div class="rest-card"><span class="rest-icon">✦</span><div><strong>Rest and recover</strong><small>Take it easy today. Recovery is part of training.</small></div></div>`}</div></div>`; }).join("")}</section></div>`;
   } else {
     const index = Math.max(0, Math.min(monthStarts.length - 1, baseIndex + state.calendarOffset));
     const start = toDate(monthStarts[index]);
@@ -404,7 +408,7 @@ async function loadCalendar(preferredPlanId = null) {
     monthDays.forEach((day) => { currentWeek.push(day); if (currentWeek.length === 7) { monthWeeks.push(currentWeek); currentWeek = []; } });
     if (currentWeek.length) monthWeeks.push([...currentWeek, ...Array(7 - currentWeek.length).fill(null)]);
     const weeks = monthWeeks.map((days) => {
-      const dailyCards = days.map((d) => d ? `<div class="mobile-month-day"><div class="mobile-day-date"><span>${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][(d.getDay() + 6) % 7]}</span><strong>${d.getDate()}</strong>${byDate.has(isoDate(d)) ? '<i class="day-dot"></i>' : ""}</div>${byDate.has(isoDate(d)) ? workoutCard(byDate.get(isoDate(d))) : '<span class="mobile-rest">Rest</span>'}</div>` : '<div class="mobile-month-day empty"></div>').join("");
+      const dailyCards = days.map((d) => { if (!d) return '<div class="mobile-month-day empty"></div>'; const sessions = byDate.get(isoDate(d)) || []; return `<div class="mobile-month-day"><div class="mobile-day-date"><span>${["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"][(d.getDay() + 6) % 7]}</span><strong>${d.getDate()}</strong>${sessions.length ? '<i class="day-dot"></i>' : ""}</div>${sessions.length ? sessions.map(workoutCard).join("") : '<span class="mobile-rest">Rest</span>'}</div>`; }).join("");
       const desktopCells = days.map((d) => d ? dayCell(d) : '<div class="calendar-day outside-month"></div>').join("");
       return `<div class="month-week-row"><div class="month-mobile-week">${dailyCards}</div><div class="month-desktop-week">${desktopCells}</div></div>`;
     }).join("");
@@ -426,12 +430,16 @@ async function loadRaces() {
     ? races.map((r) => {
       const plan = plans.find((p) => p.race_id === r.id);
       return `
-      <div class="list-item">
+      <div class="list-item race-plan-item" data-race-id="${r.id}">
         <strong>${escapeHtml(r.name)}</strong> (${formatEffortName(r.race_type)} · ${(r.distance_meters / 1000).toFixed(r.distance_meters % 1000 ? 1 : 0)} km · ${r.race_date} · Priority ${r.priority})<br/>
         ${r.target_time_seconds ? `<span class="muted small">Goal ${formatDuration(r.target_time_seconds)} · ${formatPace(r.target_time_seconds / (r.distance_meters / 1000))}</span><br/>` : ""}
         <span class="muted small">${escapeHtml(r.preparation_assessment)}</span>
+        <div class="plan-options row mt">
+          <label>Runs per week <select class="plan-run-days" aria-label="Runs per week for ${escapeHtml(r.name)}"><option value="3">3 days</option><option value="4">4 days</option><option value="5">5 days</option></select></label>
+          <label class="row"><input class="plan-strength" type="checkbox" style="width:auto" /> Add strength on easy-run days</label>
+        </div>
         <div class="row mt">
-          <button class="btn primary small" onclick="generatePlan(${r.id})">${plan ? "Update Plan" : "Generate Plan"}</button>
+          <button class="btn primary small" onclick="generatePlan(${r.id}, this.closest('.race-plan-item'))">${plan ? "Update Plan" : "Generate Plan"}</button>
           ${plan ? `<button class="btn danger small" onclick="deletePlanById(${plan.id})">Remove Plan</button>` : ""}
           <button class="btn secondary small" onclick="deleteRace(${r.id})">Delete</button>
         </div>
@@ -441,8 +449,10 @@ async function loadRaces() {
     : `<p class="muted">No target races yet.</p>`;
 }
 
-window.generatePlan = async (raceId) => {
-  const plan = await api("/api/v1/training-plans/generate", { method: "POST", body: { race_id: raceId } });
+window.generatePlan = async (raceId, card) => {
+  const runDays = Number(card?.querySelector(".plan-run-days")?.value || 3);
+  const includeStrength = Boolean(card?.querySelector(".plan-strength")?.checked);
+  const plan = await api("/api/v1/training-plans/generate", { method: "POST", body: { race_id: raceId, run_days_per_week: runDays, include_strength: includeStrength } });
   showBanner(plan.version > 1 ? `Training plan updated (version ${plan.version}).` : "Training plan generated!");
   await loadCalendar(String(plan.id));
   await loadRaces();

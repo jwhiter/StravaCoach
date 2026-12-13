@@ -27,28 +27,53 @@ def _assign_phase(week_idx: int, total_weeks: int, race_type: str) -> str:
     return "race_specific"
 
 
+def _mesocycle_note(week_idx: int, total_weeks: int, phase: str) -> str:
+    if phase == "taper":
+        return f"Taper block · week {week_idx + 1} of {total_weeks}; reduce load and arrive fresh."
+    cycle = week_idx // 4 + 1
+    cycle_week = week_idx % 4
+    block = "Base building" if cycle == 1 else "Build-up" if cycle < 4 else "Race specific"
+    ordinal = f"{cycle}{'st' if cycle == 1 else 'nd' if cycle == 2 else 'rd' if cycle == 3 else 'th'}"
+    if phase == "recovery":
+        return f"{ordinal} mesocycle · {block}; recovery week."
+    if cycle_week == 3:
+        return f"{ordinal} mesocycle · {block}; progression week 4 of 4."
+    return f"{ordinal} mesocycle · {block}; load week {cycle_week + 1} of 3."
+
+
+def _pace_text(seconds_per_km: float) -> str:
+    total = round(seconds_per_km)
+    return f"{total // 60}:{total % 60:02d}/km"
+
+
 def _pace_targets(
     threshold_pace: float | None,
     intensity: str,
     goal_pace: float | None = None,
+    phase: str = "base",
 ) -> tuple[float | None, float | None]:
-    """Return pace bounds in seconds/km using measured fitness and race goal."""
-    if goal_pace is not None:
-        if intensity == "easy":
-            safe_anchor = max(goal_pace, threshold_pace or goal_pace)
-            return round(safe_anchor * 1.18, 1), round(safe_anchor * 1.32, 1)
-        if intensity == "moderate":
-            return round(goal_pace * 1.04, 1), round(goal_pace * 1.12, 1)
-        if intensity == "hard":
-            return round(goal_pace * 0.95, 1), round(goal_pace * 1.01, 1)
+    """Return pace bounds by workout purpose; seconds/km increase as pace slows."""
     if threshold_pace is None:
         return None, None
     if intensity == "easy":
-        return round(threshold_pace * 1.18, 1), round(threshold_pace * 1.30, 1)
+        return round(threshold_pace * 1.20, 1), round(threshold_pace * 1.35, 1)
+    if intensity == "long":
+        # Easy aerobic long runs first; only later phases include a gentle
+        # steady finish, never faster than a controlled aerobic effort.
+        multipliers = {
+            "base": (1.28, 1.42), "recovery": (1.30, 1.45),
+            "aerobic": (1.24, 1.38), "threshold": (1.20, 1.34),
+            "race_specific": (1.16, 1.30), "taper": (1.24, 1.38),
+        }
+        slow, fast = multipliers.get(phase, (1.25, 1.38))
+        return round(threshold_pace * slow, 1), round(threshold_pace * fast, 1)
     if intensity == "moderate":
-        return round(threshold_pace * 1.05, 1), round(threshold_pace * 1.15, 1)
+        return round(threshold_pace * 1.08, 1), round(threshold_pace * 1.15, 1)
     if intensity == "hard":
-        return round(threshold_pace * 0.95, 1), round(threshold_pace * 1.03, 1)
+        if goal_pace is not None and phase == "race_specific":
+            # Race-pace work stays bounded by a conservative threshold range.
+            return round(max(threshold_pace * 0.95, goal_pace * 0.98), 1), round(max(threshold_pace, goal_pace * 1.04), 1)
+        return round(threshold_pace * 0.97, 1), round(threshold_pace * 1.03, 1)
     return None, None
 
 
@@ -79,6 +104,8 @@ def generate_training_plan(
     perf: PerformanceAnalysisResponse,
     start_date: date | None = None,
     version: int = 1,
+    run_days_per_week: int = 3,
+    include_strength: bool = False,
 ) -> TrainingPlan:
     """Generate and validate a deterministic, periodized TrainingPlan."""
     plan_start = start_date or date.today()
@@ -122,11 +149,7 @@ def generate_training_plan(
     )
 
     current_km = base_km
-    observed_sessions = round(perf.sessions_per_week) if perf.sessions_per_week else 3
-    session_cap = 3 if base_km < 25 else 4 if base_km < 45 else 5
-    if profile and profile.weekly_availability_hours:
-        session_cap = min(session_cap, max(2, round(profile.weekly_availability_hours * 0.9)))
-    session_cap = max(2, min(session_cap, observed_sessions if perf.sessions_per_week else session_cap))
+    session_cap = max(3, min(5, run_days_per_week))
     for w_idx in range(total_weeks):
         week_start = plan_start + timedelta(days=w_idx * 7)
         phase = _assign_phase(w_idx, total_weeks, race.race_type)
@@ -185,41 +208,76 @@ def generate_training_plan(
         # Adjust long_km so sum matches week_km
         actual_week_km = round(long_km + other_km * max(n_runs - 1, 0), 1)
 
+        mesocycle_note = _mesocycle_note(w_idx, total_weeks, phase)
         week = TrainingWeek(
             week_number=w_idx + 1,
             start_date=week_start,
             phase=phase,
             target_distance_km=actual_week_km,
             target_sessions=n_runs,
-            notes=f"{phase.replace('_', ' ').title()} phase",
+            notes=f"{mesocycle_note} Training phase: {phase.replace('_', ' ')}.",
         )
 
+        quality_idx = n_runs - 2
+        progressive_idx = 1 if n_runs >= 5 and other_km * 6 >= 35 and phase not in {"recovery", "taper"} else None
+        aerobic_test_idx = 0 if n_runs >= 4 and other_km * 6 >= 45 and w_idx % 4 == 0 and phase not in {"recovery", "taper"} else None
+        strength_sessions_added = 0
         for idx, d in enumerate(selected_run_dates):
             is_long = idx == len(selected_run_dates) - 1
-            is_quality = not is_long and idx == max(0, len(selected_run_dates) // 2) and phase in {
-                "threshold", "race_specific", "aerobic"
-            } and n_runs >= 3
+            is_quality = idx == quality_idx and phase in {"threshold", "race_specific", "aerobic"} and n_runs >= 3
+            is_progressive = idx == progressive_idx
+            is_aerobic_test = idx == aerobic_test_idx
             if is_long:
                 w_type, intensity, dist = "long_run", "easy", long_km
                 title = "Long Run"
                 obj = "Build aerobic endurance and musculoskeletal resilience."
+            elif is_aerobic_test:
+                w_type, intensity, dist = "aerobic_test", "easy", other_km
+                title = "Aerobic Pace Check"
+                obj = "Check that easy pace feels relaxed and heart rate settles rather than drifting upward. This is not a race effort."
+                main_set = f"Run the planned {round(other_km * 6)} minutes continuously at the extensive pace. Once warmed up, notice whether heart rate settles or keeps drifting; if heart rate is unavailable, use relaxed breathing and the talk test. This is not a time trial. Finish with light mobility."
+            elif is_progressive:
+                w_type, intensity, dist = "progressive", "moderate", other_km
+                title = "Progressive Aerobic Run"
+                obj = "Practice controlled pace changes while staying aerobic and finishing comfortably."
+                if threshold is not None:
+                    duration = max(30, round(other_km * 6))
+                    easy_minutes = max(5, round(duration * 0.33))
+                    stage_minutes = max(3, round(duration * 0.17))
+                    finish_minutes = max(5, duration - easy_minutes - 3 * stage_minutes)
+                    main_set = f"{easy_minutes} min easy + {stage_minutes} min at {_pace_text(threshold * 1.20)} + {stage_minutes} min at {_pace_text(threshold * 1.15)} + {stage_minutes} min at {_pace_text(threshold * 1.10)} + {finish_minutes} min easy."
+                else:
+                    main_set = "Start easy, then gradually increase to a comfortably steady effort in three smooth stages. Keep the whole session conversational; no fixed pace is prescribed because there is not enough pace history yet."
             elif is_quality:
                 title, main_set, recovery = _quality_set(race.race_type, phase)
                 w_type = "tempo" if phase == "aerobic" else "intervals"
                 intensity, dist = "hard", other_km
-                obj = "Improve lactate threshold and running economy."
+                obj = "Improve aerobic strength with controlled repetitions. Keep the effort smooth and recover easily between them."
             else:
                 w_type, intensity, dist = "easy", "easy", other_km
                 title = "Easy Run"
                 obj = "Aerobic maintenance and active recovery."
 
-            p_min, p_max = _pace_targets(threshold, intensity, goal_pace)
+            pace_intensity = "long" if is_long else "moderate" if is_progressive else intensity
+            p_min, p_max = _pace_targets(threshold, pace_intensity, goal_pace, phase)
+            if is_progressive and threshold is not None:
+                p_min, p_max = round(threshold * 1.10, 1), round(threshold * 1.20, 1)
+            if is_long:
+                main_set = {
+                    "base": "Stay conversational from start to finish; keep effort relaxed.",
+                    "recovery": "Comfortable recovery pace throughout; finish feeling fresh.",
+                    "aerobic": "Easy throughout; if feeling strong, finish the final 10 minutes at a steady effort.",
+                    "threshold": "Easy aerobic effort; finish the final 15 minutes steady, never at interval effort.",
+                    "race_specific": "Easy aerobic effort with a controlled steady finish; no hard surges.",
+                    "taper": "Relaxed conversational pace throughout.",
+                }.get(phase, "Keep the effort conversational and controlled.")
             pace_note = (
                 f" Target pace {int(p_min // 60)}:{int(p_min % 60):02d}–{int(p_max // 60)}:{int(p_max % 60):02d}/km."
                 if p_min is not None and p_max is not None
                 else ""
             )
-            description = f"{title}: {dist:.1f} km ({intensity} effort).{pace_note}"
+            effort_label = "easy aerobic" if is_long or is_aerobic_test else ("controlled quality" if intensity == "hard" else "progressive aerobic" if is_progressive else "easy")
+            description = f"{title}: {dist:.1f} km ({effort_label} effort).{pace_note}"
             week.workouts.append(
                 Workout(
                     plan_id=0,
@@ -230,11 +288,11 @@ def generate_training_plan(
                     objective=obj,
                     description=description,
                     target_distance_km=dist,
-                    target_duration_minutes=int(round(dist * 6)),
+                    target_duration_minutes=round(dist * 6),
                     target_pace_min_sec_km=p_min,
                     target_pace_max_sec_km=p_max,
                     warmup="10–15 min easy running plus dynamic mobility." if is_quality else None,
-                    main_set=main_set if is_quality else None,
+                    main_set=main_set if (is_quality or is_long or is_progressive or is_aerobic_test) else None,
                     recovery_intervals=recovery if is_quality else None,
                     cooldown="10 min easy running." if is_quality else None,
                     intensity=intensity,
@@ -242,6 +300,25 @@ def generate_training_plan(
                     status="planned",
                 )
             )
+
+            if include_strength and not is_long and not is_quality and not is_progressive and not is_aerobic_test and strength_sessions_added < 2:
+                strength_sessions_added += 1
+                week.workouts.append(
+                    Workout(
+                        plan_id=0,
+                        user_id=user_id,
+                        scheduled_date=d,
+                        workout_type="strength",
+                        title="Strength Training",
+                        objective="Support running with controlled strength work; stop if pain changes your movement.",
+                        description="20–30 min: 2–3 rounds of split squats, calf raises, hip hinges, glute bridges and side planks. Keep 2–3 reps in reserve.",
+                        target_distance_km=0.0,
+                        target_duration_minutes=25,
+                        intensity="moderate",
+                        expected_load=0.0,
+                        status="planned",
+                    )
+                )
 
         for d in all_rest:
             week.workouts.append(

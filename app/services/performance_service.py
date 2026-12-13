@@ -48,7 +48,7 @@ def _pace_sec_per_km(activity: Activity) -> float:
 
 def _riegel_predict(ref_time_sec: float, ref_dist_km: float, target_dist_km: float) -> int:
     """Riegel's formula: T2 = T1 * (D2 / D1) ^ 1.06."""
-    return int(round(ref_time_sec * ((target_dist_km / ref_dist_km) ** 1.06)))
+    return round(ref_time_sec * ((target_dist_km / ref_dist_km) ** 1.06))
 
 
 def _endurance_adjusted_prediction(
@@ -68,7 +68,7 @@ def _endurance_adjusted_prediction(
     extrapolation_gap = (target_km - reference_km) / target_km
     endurance_gap = max(0.0, 1.0 - min(longest_supported_run_km, target_km) / target_km)
     adjustment_pct = min(10.0, 12.0 * extrapolation_gap * endurance_gap)
-    return int(round(base_seconds * (1.0 + adjustment_pct / 100.0))), round(adjustment_pct, 1)
+    return round(base_seconds * (1.0 + adjustment_pct / 100.0)), round(adjustment_pct, 1)
 
 
 def _race_predictions(
@@ -395,7 +395,7 @@ def _summarize_year(
         longest_run_km=longest,
         elevation_gain_m=elev,
         active_weeks=len(weeks_active),
-        total_weeks_in_period=max(1, int(round(weeks_elapsed))),
+        total_weeks_in_period=max(1, round(weeks_elapsed)),
         monthly_km=monthly_km,
         cumulative_km=cumulative_km,
         monthly_pace_sec_per_km=monthly_pace,

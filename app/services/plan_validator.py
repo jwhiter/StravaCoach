@@ -45,7 +45,7 @@ def validate_training_plan(
         if len({w.scheduled_date for w in week.workouts}) > 1 and rest_or_rec < 1:
             errors.append(f"Week {week.week_number}: must include at least 1 rest or recovery day.")
 
-        run_sessions = sum(1 for w in week.workouts if w.workout_type != "rest")
+        run_sessions = sum(1 for w in week.workouts if w.workout_type not in {"rest", "strength"})
         if run_sessions != week.target_sessions:
             errors.append(
                 f"Week {week.week_number}: target_sessions ({week.target_sessions}) "
@@ -77,12 +77,16 @@ def validate_training_plan(
                     )
 
         # Check week-over-week volume jump (<= 15% unless coming off a recovery week)
-        if prev_week_km is not None and prev_week_km > 0 and not prev_was_recovery:
-            if week.target_distance_km > prev_week_km * 1.15 + 0.5:
-                errors.append(
-                    f"Week {week.week_number}: volume jump from {prev_week_km:.1f} km to "
-                    f"{week.target_distance_km:.1f} km exceeds 15%."
-                )
+        if (
+            prev_week_km is not None
+            and prev_week_km > 0
+            and not prev_was_recovery
+            and week.target_distance_km > prev_week_km * 1.15 + 0.5
+        ):
+            errors.append(
+                f"Week {week.week_number}: volume jump from {prev_week_km:.1f} km to "
+                f"{week.target_distance_km:.1f} km exceeds 15%."
+            )
 
         prev_week_km = week.target_distance_km
         prev_was_recovery = week.phase == "recovery"

@@ -23,7 +23,7 @@ def _parse_float(val: str | None) -> float | None:
 
 def _parse_int(val: str | None) -> int | None:
     f = _parse_float(val)
-    return int(round(f)) if f is not None else None
+    return round(f) if f is not None else None
 
 
 def _parse_strava_date(val: str | None) -> datetime:
@@ -47,7 +47,7 @@ def _parse_strava_date(val: str | None) -> datetime:
         return datetime.strptime(normalized, "%d %b %Y, %H:%M:%S").replace(tzinfo=UTC)
     except ValueError:
         pass
-    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+    return datetime.fromisoformat(text)
 
 
 def _normalized_header(value: str) -> str:
@@ -188,7 +188,7 @@ def import_strava_csv(
             db.flush()
             row_transaction.commit()
             imported += 1
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001 - a bad CSV row must not abort the import
             if row_transaction.is_active:
                 row_transaction.rollback()
             failed += 1

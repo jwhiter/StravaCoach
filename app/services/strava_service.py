@@ -129,7 +129,7 @@ def _upsert_activity(db: Session, user_id: int, raw: dict[str, Any]) -> bool:
         .filter(Activity.strava_activity_id == strava_id)
         .first()
     )
-    start_date = datetime.fromisoformat(raw["start_date"].replace("Z", "+00:00"))
+    start_date = datetime.fromisoformat(raw["start_date"])
 
     fields = {
         "name": raw.get("name", "Untitled Activity"),

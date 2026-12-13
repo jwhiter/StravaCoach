@@ -1,7 +1,7 @@
 from datetime import date, datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
 
 WorkoutStatus = Literal["planned", "completed", "skipped", "modified"]
 
@@ -11,6 +11,8 @@ class TrainingPlanGenerateRequest(BaseModel):
 
     race_id: int
     start_date: date | None = None
+    run_days_per_week: int = Field(default=3, ge=3, le=5)
+    include_strength: bool = False
 
 
 class WorkoutUpdate(BaseModel):
