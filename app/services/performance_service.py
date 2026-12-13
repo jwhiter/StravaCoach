@@ -17,7 +17,7 @@ from app.schemas.performance import (
     YearSummary,
 )
 
-RUNNING_TYPES = {"Run", "TrailRun", "VirtualRun", "Treadmill"}
+RUNNING_TYPES = {"Run", "TrailRun", "VirtualRun", "Treadmill", "Carrera"}
 RACE_DISTANCES_KM = {
     "5k": 5.0,
     "10k": 10.0,

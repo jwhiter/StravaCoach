@@ -57,6 +57,24 @@ def _normalized_header(value: str) -> str:
     ).strip()
 
 
+def _normalize_activity_type(value: str | None) -> str:
+    activity_type = (value or "Run").strip()
+    normalized = _normalized_header(activity_type)
+    localized_types = {
+        "carrera": "Run",
+        "carrera de trail": "TrailRun",
+        "carrera virtual": "VirtualRun",
+        "cinta": "Treadmill",
+        "caminata": "Walk",
+        "senderismo": "Hike",
+        "bicicleta": "Ride",
+        "natacion": "Swim",
+        "entrenamiento": "Workout",
+        "entrenamiento con pesas": "Weight Training",
+    }
+    return localized_types.get(normalized, activity_type)
+
+
 def _prepare_rows(csv_text: str) -> tuple[list[str], list[dict[str, str | None]]]:
     """Read rows while preserving duplicate headers in localized Strava exports."""
     reader = csv.reader(io.StringIO(csv_text))
@@ -120,18 +138,18 @@ def import_strava_csv(
                 .first()
             )
             if existing is not None and existing.user_id != user_id:
-                if not overwrite:
-                    skipped += 1
-                    row_transaction.commit()
-                    continue
-                raise ValueError("Activity ID belongs to another user and cannot be overwritten")
+                # The database uniquely identifies Strava activities globally.
+                # Never overwrite another user's row, even when overwrite=True.
+                skipped += 1
+                row_transaction.commit()
+                continue
             if existing is not None and not overwrite and existing.distance_meters <= 500_000:
                 skipped += 1
                 continue
 
             start_date = _parse_strava_date(row.get("Activity Date"))
             name = (row.get("Activity Name") or "Untitled Activity").strip()
-            activity_type = (row.get("Activity Type") or "Run").strip()
+            activity_type = _normalize_activity_type(row.get("Activity Type"))
 
             dist_m = _parse_float(row.get("Distance"))
             if dist_m is None:
