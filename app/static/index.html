@@ -41,6 +41,7 @@
       <nav class="nav">
         <button class="nav-item active" data-section="dashboard">Dashboard</button>
         <button class="nav-item" data-section="performance">Performance &amp; YoY</button>
+        <button class="nav-item" data-section="calculator">Race Calculator</button>
         <button class="nav-item" data-section="calendar">Training Calendar</button>
         <button class="nav-item" data-section="races">Races</button>
         <button class="nav-item" data-section="coach">AI Coach</button>
@@ -134,6 +135,15 @@
             <p class="muted small">Longer-race estimates use the recorded reference effort and are adjusted for how far the runner has recently run. Historical equivalents use full-run average pace, not timed segments.</p>
             <div id="performance-predictions" class="mt"></div>
           </div>
+        </div>
+      </section>
+
+      <section id="section-calculator" class="section">
+        <div class="section-header"><div><h2>Race Calculator</h2><p class="muted small">Explore target pace, equivalent times and splits alongside your current activity based estimate.</p></div></div>
+        <div id="calculator-predictions" class="grid-4 mt"></div>
+        <div class="grid-2 mt">
+          <div class="card"><h3>Plan a race effort</h3><div class="field mt"><label for="calc-distance">Race distance</label><select id="calc-distance"><option value="5">5K</option><option value="10">10K</option><option value="21.0975">Half marathon</option><option value="42.195">Marathon</option><option value="custom">Custom distance</option></select></div><div class="field hidden" id="calc-custom-wrap"><label for="calc-custom-km">Distance (km)</label><input id="calc-custom-km" type="number" min="0.4" step="0.1" value="5" /></div><div class="field"><label for="calc-goal-time">Goal finish time (hh:mm:ss or minutes)</label><input id="calc-goal-time" placeholder="e.g. 25:00 or 25" /></div><button id="calc-run" class="btn primary" type="button">Calculate pace &amp; splits</button><div id="calc-result" class="mt"></div></div>
+          <div class="card"><h3>How to read these numbers</h3><p class="muted">The historical comparison is a distance equivalent projected from a recorded activity’s average pace. It is not a verified race result or segment best. Current estimates use recent activities and are less reliable when the training includes few hard, sustained efforts.</p><div id="calc-feasibility" class="mt"></div></div>
         </div>
       </section>
 

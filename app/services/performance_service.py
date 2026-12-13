@@ -293,7 +293,7 @@ def analyze_performance(
             easy_pct=round(easy_t / total_t * 100, 1),
             moderate_pct=round(mod_t / total_t * 100, 1),
             hard_pct=round(hard_t / total_t * 100, 1),
-            method="Pace-based estimate vs median pace (>105% easy, 92-105% moderate, <92% hard, time-weighted)",
+            method="Relative pace-based estimate vs median pace (>105% easy, 92-105% moderate, <92% hard, time-weighted)",
             data_points=len(valid_runs),
         )
 

@@ -61,5 +61,5 @@ def test_threshold_and_riegel_predictions_without_hr() -> None:
     assert "Relative pace" in res.intensity_distribution.method
     assert res.threshold_pace.value is not None
     assert res.threshold_pace.confidence == "medium"
-    assert len(res.race_predictions) == 4
+    assert len(res.race_predictions) == 8
     assert res.race_predictions[0].predicted_time_seconds is not None

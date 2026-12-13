@@ -5,6 +5,7 @@ const state = {
   calendarOffset: 0,
   conversationId: null,
   plans: [],
+  racePredictions: [],
   charts: {},
 };
 
@@ -189,6 +190,7 @@ async function loadPerformance() {
     api(`/api/v1/performance/summary?days=${days}`),
     api(`/api/v1/performance/yoy?year=${year}&compare_year=${cmpYear}&ytd=${ytd}`),
   ]);
+  state.racePredictions = p.race_predictions || [];
 
   const years = [...new Set([
     ...yoy.available_years,
@@ -277,6 +279,48 @@ async function loadPerformance() {
       }).join("")}
     </div>
   `;
+}
+
+function parseGoalSeconds(value) {
+  const text = value.trim();
+  if (!text) return null;
+  if (/^\d+(?:\.\d+)?$/.test(text)) return Math.round(Number(text) * 60);
+  const parts = text.split(":").map(Number);
+  if (parts.some((part) => !Number.isFinite(part) || part < 0) || parts.length > 3) return null;
+  if (parts.length === 2) return Math.round(parts[0] * 60 + parts[1]);
+  if (parts.length === 3) return Math.round(parts[0] * 3600 + parts[1] * 60 + parts[2]);
+  return null;
+}
+
+function loadRaceCalculator() {
+  if (!state.racePredictions.length) {
+    api("/api/v1/performance/summary?days=90").then((summary) => {
+      state.racePredictions = summary.race_predictions || [];
+      loadRaceCalculator();
+    }).catch((err) => showBanner(err.message));
+    return;
+  }
+  const labels = { "5k": "5K", "10k": "10K", half_marathon: "Half marathon", marathon: "Marathon" };
+  document.getElementById("calculator-predictions").innerHTML = state.racePredictions.filter((r) => labels[r.race_type]).map((r) => `<article class="card"><span class="muted small">${labels[r.race_type]} · current estimate</span><div class="kpi-value">${r.predicted_time_seconds ? formatDuration(r.predicted_time_seconds) : "—"}</div><div class="kpi-delta muted">${r.predicted_pace_sec_per_km ? formatPace(r.predicted_pace_sec_per_km) : "Insufficient activity data"} · ${r.confidence}</div></article>`).join("");
+  const result = document.getElementById("calc-result");
+  const calculate = () => {
+    const distance = document.getElementById("calc-distance").value === "custom" ? Number(document.getElementById("calc-custom-km").value) : Number(document.getElementById("calc-distance").value);
+    const seconds = parseGoalSeconds(document.getElementById("calc-goal-time").value);
+    if (!(distance > 0) || !seconds) { result.innerHTML = '<p class="error-text">Enter a valid distance and goal time.</p>'; return; }
+    const pace = seconds / distance;
+    const equivalents = [5, 10, 21.0975, 42.195].map((km) => ({ km, sec: seconds * Math.pow(km / distance, 1.06) }));
+    const splits = [];
+    for (let km = 1; km <= distance; km += 1) splits.push({ label: `${km} km`, sec: pace * km });
+    for (let km = 5; km < distance; km += 5) splits.push({ label: `${km} km`, sec: pace * km });
+    const uniqueSplits = [...new Map(splits.sort((a,b) => a.sec-b.sec).map((s) => [s.label, s])).values()];
+    const nearestType = distance < 7.5 ? "5k" : distance < 15 ? "10k" : distance < 31 ? "half_marathon" : "marathon";
+    const current = state.racePredictions.find((r) => r.race_type === nearestType);
+    const status = !current?.predicted_time_seconds ? "There is not enough recent activity data to assess this goal." : seconds >= current.predicted_time_seconds * 1.08 ? "This goal is within range of the current activity based estimate." : seconds >= current.predicted_time_seconds * .95 ? "This goal looks ambitious compared with the current activity based estimate." : "This goal is currently unsupported by the available estimate.";
+    result.innerHTML = `<div class="calc-summary"><strong>Required pace: ${formatPace(pace)}</strong><span>Goal finish: ${formatDuration(seconds)}</span></div><h4 class="mt">Equivalent times (Riegel 1.06)</h4><div class="list mt">${equivalents.map((e) => `<div class="list-item">${e.km < 6 ? "5K" : e.km < 15 ? "10K" : e.km < 31 ? "Half marathon" : "Marathon"}: <strong>${formatDuration(e.sec)}</strong></div>`).join("")}</div><h4 class="mt">Race splits</h4><div class="split-table-wrap"><table class="split-table"><thead><tr><th>Mark</th><th>Cumulative time</th></tr></thead><tbody>${uniqueSplits.map((s) => `<tr><td>${s.label}</td><td>${formatDuration(s.sec)}</td></tr>`).join("")}</tbody></table></div>`;
+    document.getElementById("calc-feasibility").innerHTML = `<p>${status}</p><small class="muted">This comparison is indicative, not a promise or coaching assessment. Current comparison confidence: ${current?.confidence || "insufficient data"}.</small>`;
+  };
+  document.getElementById("calc-run").onclick = calculate;
+  document.getElementById("calc-distance").onchange = (e) => document.getElementById("calc-custom-wrap").classList.toggle("hidden", e.target.value !== "custom");
 }
 
 async function loadCalendar(preferredPlanId = null) {
@@ -495,6 +539,7 @@ document.querySelectorAll(".nav-item").forEach((btn) => {
     if (sec === "dashboard") await loadDashboard();
     if (sec === "calendar") await loadCalendar();
     if (sec === "performance") await loadPerformance();
+    if (sec === "calculator") await loadRaceCalculator();
     if (sec === "races") await loadRaces();
     if (sec === "settings") await loadSettings();
   };
